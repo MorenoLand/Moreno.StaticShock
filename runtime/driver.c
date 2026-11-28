@@ -39,6 +39,7 @@ static u32 ct_mode;
 
 static unsigned char *pristine;
 static u32 crc_tab[256];
+u32 rt_tls_start, rt_tls_end, rt_tls_zero, rt_tls_index_addr;
 
 static void crc_init(void)
 {

@@ -229,6 +229,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "boot: image mapped, %d imports bound, entering %08x\n", api_static_n, OEP);
     r_esp -= 4;
     W32(r_esp, 0xDEAD0000u);
+    rt_fpu_reset();
     call_ind(OEP);
     if (getenv("RECOMP_BOOT_LOG"))
         fprintf(stderr, "guest returned, eax=%08x\n", r_eax);
@@ -378,6 +379,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "boot: image mapped, %d imports bound (%d without emulation), entering %08x\n", api_static_n, missing, OEP);
     r_esp -= 4;
     W32(r_esp, 0xDEAD0000u);
+    rt_fpu_reset();
     call_ind(OEP);
     if (getenv("RECOMP_BOOT_LOG"))
         fprintf(stderr, "guest returned, eax=%08x\n", r_eax);

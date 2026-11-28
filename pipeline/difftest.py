@@ -42,7 +42,7 @@ rows = list(csv.DictReader(open(os.path.join(cfg.DATA, "functions.tsv"), encodin
 rows = [r for r in rows if not r["category"].startswith("themida") and r["category"] != "other"]
 names = {int(r["ea"], 16): r["name"] for r in rows}
 unsup = set()
-for l in open(os.path.join(cfg.BUILD_OUT, "unsupported.txt")):
+for l in open(os.path.join(cfg.SRC, "unsupported.txt")):
     unsup.add(int(l.split()[0], 16))
 cands = [int(r["ea"], 16) for r in rows if int(r["ea"], 16) not in unsup and int(r["size"]) > 0]
 if only:
@@ -145,7 +145,7 @@ def unicorn_run(addr, regs, seed, stack):
     for sr, sv in ((UC_X86_REG_CS, 0x08), (UC_X86_REG_SS, 0x10), (UC_X86_REG_DS, 0x10), (UC_X86_REG_ES, 0x10), (UC_X86_REG_FS, 0x18)):
         uc.reg_write(sr, sv)
     try:
-        uc.reg_write(UC_X86_REG_FPCW, 0x37F)
+        uc.reg_write(UC_X86_REG_FPCW, 0x27F)
         uc.reg_write(UC_X86_REG_FPSW, 0)
     except Exception:
         pass

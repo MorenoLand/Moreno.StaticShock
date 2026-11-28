@@ -66,7 +66,7 @@ def sources(include_driver=False):
     files = sorted((ROOT / "src").rglob("*.c"))
     files += sorted((ROOT / "runtime").glob("*.c"))
     if include_driver:
-        files = [f for f in files if f.name not in ("boot.c", "preentry.c", "guest_pad.c")]
+        files = [f for f in files if f.name not in ("boot.c", "preentry.c", "guest_pad.c", "api.c", "api_special.c")]
     else:
         files = [f for f in files if f.name != "driver.c"]
     return files
@@ -101,7 +101,7 @@ def windres_exe():
 def required_cflags():
     """Flags the generated code depends on, added whatever build.cflags says: SSE instructions must run on the host's
     SSE unit (x87 precision control would otherwise change their results)."""
-    return ["-msse2", "-mfpmath=sse"]
+    return ["-msse2", "-mfpmath=sse", "-mstackrealign"]
 
 
 def mingw_path():
@@ -207,7 +207,7 @@ def main():
     objects = []
     obj_dir = ROOT / "build" / "obj"
     obj_dir.mkdir(parents=True, exist_ok=True)
-    cflags = ["-c", "-fno-strict-aliasing"] + cfg.cflags() + required_cflags() + [
+    cflags = ["-c", "-fno-strict-aliasing"] + cfg.cflags() + required_cflags() + (["-DSS_RECOMP_DRIVER"] if args.driver else []) + [
         "-I" + str(ROOT / "runtime"), "-I" + str(ROOT / "src"),
         "-I" + str(ROOT / "recomp" / "data")]
     files = sources(args.driver) + [blob]
