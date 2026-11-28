@@ -273,7 +273,7 @@ for ea, ids in sorted(wrap_ids.items()):
     for i, owner_id in enumerate(reversed(ids)):
         var = "lr%d_" % i
         inner = ("rt_land_enter(&%s, 0x%08x); "
-                 "if (__builtin_setjmp(%s.jb)) { call_ind(rt_land_target); } else { %s } "
+                 "if (RT_LAND_SETJMP(%s.jb)) { call_ind(rt_land_target); } else { %s } "
                  "rt_land_leave(&%s);" % (var, owner_id, var, inner, var))
     decls = " ".join("LandRec lr%d_;" % i for i in range(len(ids)))
     texts[ea] += "\nvoid f_%08x(void)\n{\n    %s\n    %s\n}\n" % (ea, decls, inner)

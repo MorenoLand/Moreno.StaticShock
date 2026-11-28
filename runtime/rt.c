@@ -240,7 +240,7 @@ void jmp_ind(u32 t)
                     rt_land_top = r;
                     if (getenv("RECOMP_EXLOG"))
                         fprintf(stderr, "[exc] landing %08x in %08x (frame %08x)\n", t, le->owner, record);
-                    __builtin_longjmp(r->jb, 1);
+                    RT_LAND_LONGJMP(r->jb);
                 }
             }
             fprintf(stderr, "exception landing %08x: no active %08x on the guest stack (frame %08x)\n", t, le->owner, record);

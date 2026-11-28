@@ -72,8 +72,19 @@ int rt_is_thunk(u32 target);                    /* Delphi MakeObjectInstance thu
 /* Delphi exception landings: try/except pushes {next, handler, ebp} on fs:[0]; the RTL unwinds and
  * jumps into the middle of the function that owns the frame. The generator wraps that function: the
  * wrapper records itself here and setjmps; jmp_ind finds the innermost active owner and longjmps. */
+/* The compiler builtins where they exist; emcc has none, so wasm uses the C library's setjmp. */
+#if defined(__EMSCRIPTEN__)
+#include <setjmp.h>
+typedef jmp_buf rt_land_buf;
+#define RT_LAND_SETJMP(b) setjmp(b)
+#define RT_LAND_LONGJMP(b) longjmp((b), 1)
+#else
+typedef void *rt_land_buf[5];
+#define RT_LAND_SETJMP(b) __builtin_setjmp(b)
+#define RT_LAND_LONGJMP(b) __builtin_longjmp((b), 1)
+#endif
 typedef struct LandRec {
-    void *jb[5];
+    rt_land_buf jb;
     struct LandRec *prev;
     u32 owner;
     u32 esp;
