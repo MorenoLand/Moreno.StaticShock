@@ -88,12 +88,17 @@ def needs_compile(src):
     return not obj.exists() or obj.stat().st_mtime < src.stat().st_mtime
 
 
+def required_cflags():
+    """The lifted SSE code uses the SSE intrinsics, which emcc provides over wasm SIMD."""
+    return ["-msimd128", "-msse2"]
+
+
 def compile_one(cc, src):
     obj = obj_path(src)
     obj.parent.mkdir(parents=True, exist_ok=True)
     if not needs_compile(src):
         return src, obj, 0, ""
-    cmd = [str(cc), "-c", "-O1", "-g", "-w",
+    cmd = [str(cc), "-c", "-O1", "-g", "-w"] + required_cflags() + [
            "-I" + str(ROOT / "runtime"),
            "-I" + str(ROOT / "runtime" / "wasm"),
            "-I" + str(GEN),

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <emmintrin.h>               /* lifted SSE code calls the intrinsic of each instruction (wasm: -msimd128 -msse2) */
 
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
 typedef int8_t i8; typedef int16_t i16; typedef int32_t i32; typedef int64_t i64;
@@ -24,6 +25,7 @@ extern u32 fZ, fS, fC, fO, fP, fA;              /* the guest's EFLAGS bits: shar
 extern long double fpr[8];
 extern int ftop;
 extern u16 fsw, fcw;
+extern u8 fpu_used;                              /* the x87 tag word: bit n is set while physical register n holds a value */
 
 extern u32 rt_teb;
 #define TEB rt_teb
@@ -51,13 +53,36 @@ void rt_w_f80(u32 a, long double v);
 #define W_F80(a, v) rt_w_f80((a), (v))
 
 #define ST(i) fpr[(ftop + (i)) & 7]
-#define FPUSH(x) do { long double fpv_ = (x); ftop = (ftop - 1) & 7; fpr[ftop] = fpv_; } while (0)
-#define FPOP() (ftop = (ftop + 1) & 7)
+#define FTAG(i) (fpu_used |= (u8)(1u << ((ftop + (i)) & 7)))
+#define FFREE(i) (fpu_used &= (u8)~(1u << ((ftop + (i)) & 7)))
+#define FPUSH(x) do { long double fpv_ = (x); ftop = (ftop - 1) & 7; fpr[ftop] = fpv_; FTAG(0); } while (0)
+#define FPOP() (FFREE(0), ftop = (ftop + 1) & 7)
+
+/* The guest's x87 control word (precision, rounding) and MXCSR (rounding, flush-to-zero) are loaded into the host
+ * unit as well, so host arithmetic rounds the way the original did. Exceptions stay masked in the host. wasm has
+ * neither unit: there the values are only stored. */
+#define SS_FPU_SYNC 1
+void rt_set_fcw(u16 v);                          /* the guest's fldcw / fninit */
+void rt_set_mxcsr(u32 v);                        /* the guest's ldmxcsr */
+void rt_fpu_apply(void);                         /* load fcw and mxcsr into the calling thread (after a context switch) */
+void rt_fpu_reset(void);                         /* the state of a new Windows thread: empty stack, 53-bit precision */
+u64 rt_fpu_host(void);                           /* the calling thread's control state, in guest layout (mxcsr << 32 | cw) */
+void rt_fpu_host_restore(u64 state);             /* put that state back into the host unit only */
+void rt_fpu_adopt(u64 state);                    /* take over control changes a host DLL made (_controlfp) */
 
 long double fx_rint(long double v);
 i16 fx_int16(long double v);
 i32 fx_int32(long double v);
 i64 fx_int64(long double v);
+i16 fx_trunc16(long double v);                   /* fisttp */
+i32 fx_trunc32(long double v);
+i64 fx_trunc64(long double v);
+void fx_comi(long double a, long double b);      /* fcomi/fucomi: the result goes to fZ, fP, fC */
+void fx_prem(int ieee);                          /* fprem (0) and fprem1 (1) */
+void fx_scale(void);
+void fx_xtract(void);
+void fx_xam(void);
+int fx_trig_range(long double v);                /* fsin and friends: 0 (and C2 set) when the operand is out of range */
 void fx_compare(long double a, long double b);
 double fx_rint_mx(double v);
 void fx_bcd_store(u32 addr, long double v);
@@ -92,8 +117,8 @@ typedef struct LandRec {
 typedef struct { u32 addr; u32 owner; } LandEnt;
 extern const LandEnt land_table[];
 extern const unsigned land_count;
-extern u32 rt_land_target;
-extern LandRec *rt_land_top;
+extern __thread u32 rt_land_target;              /* per thread: every guest thread unwinds its own frames */
+extern __thread LandRec *rt_land_top;
 void rt_land_enter(LandRec *r, u32 owner);
 void rt_land_leave(LandRec *r);
 void rt_reraise(void);
@@ -126,4 +151,23 @@ u64 rt_rdtsc(void);
 typedef union { u8 b[16]; u16 w[8]; u32 d[4]; u64 q[2]; double f[2]; } XMM;
 extern XMM xmm[8];
 extern u32 mxcsr;
+#define XPS(x) _mm_loadu_ps((const float *)&(x))
+#define XPD(x) _mm_loadu_pd((const double *)&(x))
+#define XSI(x) _mm_loadu_si128((const __m128i *)&(x))
+#define SPS(x, v) _mm_storeu_ps((float *)&(x), (v))
+#define SPD(x, v) _mm_storeu_pd((double *)&(x), (v))
+#define SSI(x, v) _mm_storeu_si128((__m128i *)&(x), (v))
+/* float to integer in the MXCSR rounding mode.  wasm has no MXCSR, so its intrinsics cannot follow ldmxcsr. */
+#if defined(__EMSCRIPTEN__)
+static inline int rt_round_si32(double v)
+{
+    double r = fx_rint_mx(v);
+    return (r >= -2147483648.0 && r < 2147483648.0) ? (int)r : (int)0x80000000u;
+}
+#define RT_CVTSS_SI32(x) rt_round_si32(_mm_cvtss_f32(x))
+#define RT_CVTSD_SI32(x) rt_round_si32(_mm_cvtsd_f64(x))
+#else
+#define RT_CVTSS_SI32(x) _mm_cvtss_si32(x)
+#define RT_CVTSD_SI32(x) _mm_cvtsd_si32(x)
+#endif
 #endif

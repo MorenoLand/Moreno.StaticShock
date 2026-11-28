@@ -98,6 +98,12 @@ def windres_exe():
     return windres
 
 
+def required_cflags():
+    """Flags the generated code depends on, added whatever build.cflags says: SSE instructions must run on the host's
+    SSE unit (x87 precision control would otherwise change their results)."""
+    return ["-msse2", "-mfpmath=sse"]
+
+
 def mingw_path():
     p = str(Path(cfg.mingw32()) / "bin")
     if p not in os.environ.get("PATH", "").split(os.pathsep):
@@ -201,7 +207,7 @@ def main():
     objects = []
     obj_dir = ROOT / "build" / "obj"
     obj_dir.mkdir(parents=True, exist_ok=True)
-    cflags = ["-c", "-fno-strict-aliasing"] + cfg.cflags() + [
+    cflags = ["-c", "-fno-strict-aliasing"] + cfg.cflags() + required_cflags() + [
         "-I" + str(ROOT / "runtime"), "-I" + str(ROOT / "src"),
         "-I" + str(ROOT / "recomp" / "data")]
     files = sources(args.driver) + [blob]

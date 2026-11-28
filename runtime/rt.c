@@ -11,6 +11,11 @@
 #include <fcntl.h>
 #endif
 #include <setjmp.h>
+#if defined(_WIN32)
+#include <float.h>
+#elif defined(__linux__) && defined(__i386__)
+#include <fpu_control.h>
+#endif
 
 /* ---- operating-system services (sys.h) ---- */
 #if defined(_WIN32)
@@ -94,6 +99,66 @@ XMM xmm[8];
 u32 mxcsr = 0x1F80;
 int ftop;
 u16 fsw, fcw = 0x27F;
+u8 fpu_used;
+
+/* ---- x87 and SSE control state (see rt.h) ---- */
+#if defined(__EMSCRIPTEN__)
+static void host_x87(u16 v) { (void)v; }
+static void host_sse(u32 v) { (void)v; }
+u64 rt_fpu_host(void) { return ((u64)mxcsr << 32) | fcw; }
+#else
+static void host_x87(u16 v)
+{
+#if defined(_WIN32)
+    static const unsigned pc[4] = { _PC_24, _PC_24, _PC_53, _PC_64 };       /* 1 is reserved */
+    static const unsigned rc[4] = { _RC_NEAR, _RC_DOWN, _RC_UP, _RC_CHOP };
+    _controlfp(pc[(v >> 8) & 3] | rc[(v >> 10) & 3], _MCW_PC | _MCW_RC);
+#elif defined(__linux__) && defined(__i386__)
+    fpu_control_t cw;
+    _FPU_GETCW(cw);
+    cw = (cw & ~0x0F00) | (v & 0x0F00);
+    _FPU_SETCW(cw);
+#else
+    (void)v;
+#endif
+}
+/* DAZ, rounding and FTZ come from the guest; every exception stays masked */
+static void host_sse(u32 v) { _mm_setcsr((v & 0xE040u) | 0x1F80u); }
+u64 rt_fpu_host(void)
+{
+    u16 cw = fcw;
+#if defined(_WIN32)
+    unsigned s = _controlfp(0, 0);
+    unsigned pc = s & _MCW_PC, rc = s & _MCW_RC;
+    cw = (u16)((fcw & ~0x0F00) | ((pc == _PC_24 ? 0 : pc == _PC_53 ? 2 : 3) << 8) |
+               ((rc == _RC_DOWN ? 1 : rc == _RC_UP ? 2 : rc == _RC_CHOP ? 3 : 0) << 10));
+#elif defined(__linux__) && defined(__i386__)
+    fpu_control_t h;
+    _FPU_GETCW(h);
+    cw = (u16)((fcw & ~0x0F00) | (h & 0x0F00));
+#endif
+    return ((u64)((mxcsr & ~0xE040u) | (_mm_getcsr() & 0xE040u)) << 32) | cw;
+}
+#endif
+
+void rt_fpu_host_restore(u64 state)
+{
+    host_x87((u16)state);
+    host_sse((u32)(state >> 32));           /* after the x87 word: a C library may change MXCSR along with it */
+}
+void rt_fpu_apply(void) { rt_fpu_host_restore(((u64)mxcsr << 32) | fcw); }
+void rt_set_fcw(u16 v) { fcw = v; rt_fpu_apply(); }
+void rt_set_mxcsr(u32 v) { mxcsr = v; host_sse(v); }
+void rt_fpu_adopt(u64 state) { fcw = (u16)state; mxcsr = (u32)(state >> 32); rt_fpu_apply(); }
+void rt_fpu_reset(void)
+{
+    ftop = 0;
+    fsw = 0;
+    fpu_used = 0;
+    fcw = 0x27F;
+    mxcsr = 0x1F80;
+    rt_fpu_apply();
+}
 
 jmp_buf rt_unsup_jmp;
 const char *rt_unsup_msg;
@@ -138,9 +203,103 @@ i16 fx_int16(long double v) { long double r = fx_rint(v); return (r >= -32768.0 
 i32 fx_int32(long double v) { long double r = fx_rint(v); return (r >= -2147483648.0 && r < 2147483648.0) ? (i32)r : (i32)0x80000000u; }
 i64 fx_int64(long double v) { long double r = fx_rint(v); return (r >= -9223372036854775808.0 && r < 9223372036854775808.0) ? (i64)r : (i64)0x8000000000000000ull; }
 
+i16 fx_trunc16(long double v) { long double r = truncl(v); return (r >= -32768.0 && r < 32768.0) ? (i16)r : (i16)0x8000; }
+i32 fx_trunc32(long double v) { long double r = truncl(v); return (r >= -2147483648.0 && r < 2147483648.0) ? (i32)r : (i32)0x80000000u; }
+i64 fx_trunc64(long double v) { long double r = truncl(v); return (r >= -9223372036854775808.0L && r < 9223372036854775808.0L) ? (i64)r : (i64)0x8000000000000000ull; }
+
+void fx_comi(long double a, long double b)
+{
+    fO = 0; fS = 0; fA = 0;                     /* cleared, as on hardware */
+    if (a != a || b != b) { fZ = 1; fP = 1; fC = 1; }
+    else { fZ = a == b; fP = 0; fC = a < b; }
+}
+
+/* Full remainder in one step (C2 clear); C0, C3, C1 receive the low three bits of the quotient.  The remainder is
+ * built by exact subtractions with the host at 64-bit precision: like the instruction, it ignores precision control. */
+void fx_prem(int ieee)
+{
+    long double x = ST(0), y = ST(1);
+    unsigned q = 0;
+    fsw &= ~0x4700;
+    if (!isfinite(x) || !isfinite(y) || y == 0) {
+        ST(0) = fmodl(x, y);                    /* NaN for the invalid cases, x when y is infinite */
+        return;
+    }
+    host_x87(0x037F);
+    long double r = fabsl(x), ay = fabsl(y);
+    if (r >= ay) {
+        int ex, ey;
+        frexpl(r, &ex);
+        frexpl(ay, &ey);
+        for (int k = ex - ey; k >= 0; --k) {
+            long double t = ldexpl(ay, k);
+            if (r >= t) {
+                r -= t;                         /* t <= r < 2t: exact */
+                if (k < 3) q |= 1u << k;
+            }
+        }
+    }
+    if (ieee && (r > ay - r || (r == ay - r && (q & 1)))) {       /* round the quotient to nearest, ties to even */
+        r -= ay;
+        q = (q + 1) & 7;
+    }
+    ST(0) = __builtin_signbitl(x) ? -r : r;
+    rt_fpu_apply();
+    if (q & 4) fsw |= 0x0100;
+    if (q & 2) fsw |= 0x4000;
+    if (q & 1) fsw |= 0x0200;
+}
+
+void fx_scale(void)
+{
+    long double n = ST(1);
+    if (n != n) { ST(0) = n; return; }
+    int k = n > 100000 ? 100000 : n < -100000 ? -100000 : (int)n;
+    ST(0) = ldexpl(ST(0), k);
+}
+
+void fx_xtract(void)
+{
+    long double v = ST(0), exponent, mantissa;
+    if (v != v) { exponent = v; mantissa = v; }
+    else if (v == 0) { exponent = -HUGE_VALL; mantissa = v; }
+    else if (!isfinite(v)) { exponent = HUGE_VALL; mantissa = v; }
+    else {
+        int e;
+        host_x87(0x037F);                           /* the mantissa keeps all its bits whatever precision control says */
+        mantissa = ldexpl(frexpl(v, &e), 1);
+        exponent = e - 1;
+    }
+    ST(0) = exponent;
+    FPUSH(mantissa);
+    rt_fpu_apply();
+}
+
+void fx_xam(void)
+{
+    long double v = ST(0);
+    u16 c;
+    fsw &= ~0x4700;
+    if (!(fpu_used & (1u << ftop))) c = 0x4100;                    /* empty */
+    else if (v != v) c = 0x0100;                                   /* NaN */
+    else if (!isfinite(v)) c = 0x0500;                             /* infinity */
+    else if (v == 0) c = 0x4000;
+    else if (fpclassify(v) == FP_SUBNORMAL) c = 0x4400;
+    else c = 0x0400;                                               /* normal */
+    if (__builtin_signbitl(v)) c |= 0x0200;
+    fsw |= c;
+}
+
+int fx_trig_range(long double v)
+{
+    if (fabsl(v) >= 9223372036854775808.0L) { fsw |= 0x0400; return 0; }
+    fsw &= ~0x0400;
+    return 1;
+}
+
 void fx_compare(long double a, long double b)
 {
-    fsw &= ~0x4500;
+    fsw &= ~0x4700;
     if (a != a || b != b) fsw |= 0x4500;
     else if (a > b) { }
     else if (a < b) fsw |= 0x0100;
@@ -206,8 +365,8 @@ static int delphi_thunk(u32 target)
 }
 
 /* ---- Delphi exception landings (see rt.h) ---- */
-LandRec *rt_land_top;
-u32 rt_land_target;
+__thread LandRec *rt_land_top;
+__thread u32 rt_land_target;
 
 void rt_land_enter(LandRec *r, u32 owner)
 {
@@ -487,17 +646,6 @@ void rt_prof_dump(void)       /* called at exit: how many times each function ra
 void rt_prof_dump(void) {}
 void rt_shadow_dump(void) {}
 #endif
-
-/* the functions that rt/override.c replaces: weak versions so the test driver (recomp.exe), which does not link
- * override.c, still links.  They are never meaningful in a test. */
-RT_FALLBACK void f_00469df0(void) { rt_unsup(0x469df0, "function is replaced by override.c"); }
-RT_FALLBACK void f_0046c010(void) { rt_unsup(0x46c010, "function is replaced by override.c"); }
-RT_FALLBACK void f_0046c3d0(void) { rt_unsup(0x46c3d0, "function is replaced by override.c"); }
-RT_FALLBACK void f_005dc8b3(void)
-{
-    if (r_ecx != R32(0x726EE8)) rt_unsup(0x5dc8b3, "stack cookie mismatch");
-    r_esp += 4;
-}
 
 #ifdef RT_PROFILE
 /* Snapshot of the guest state at the nth call of a lifted function, for replaying that call in Unicorn

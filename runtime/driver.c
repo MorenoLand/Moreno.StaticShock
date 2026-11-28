@@ -551,7 +551,7 @@ int main(int argc, char **argv)
         r_esp = STK_TOP;
         for (int i = (int)nargs - 1; i >= 0; --i) { r_esp -= 4; W32(r_esp, v[10 + i]); }
         r_esp -= 4; W32(r_esp, SENT);
-        memset(fpr, 0, sizeof fpr); ftop = 0; fsw = 0; fcw = 0x27F; mxcsr = 0x1F80;      /* the x87 state of a new Windows process: empty, 53-bit precision */
+        memset(fpr, 0, sizeof fpr); rt_fpu_reset();      /* the x87 state of a new Windows process: empty, 53-bit precision */
         for (int k = 0; k < 32; ++k) xmm[k / 4].d[k % 4] = (u32)v[10 + nargs + k];
         rt_unsup_armed = 1;
         if (setjmp(rt_unsup_jmp)) {
