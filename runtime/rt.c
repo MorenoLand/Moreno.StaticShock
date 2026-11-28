@@ -647,6 +647,17 @@ void rt_prof_dump(void) {}
 void rt_shadow_dump(void) {}
 #endif
 
+/* the functions that rt/override.c replaces: weak versions so the test driver (recomp.exe), which does not link
+ * override.c, still links.  They are never meaningful in a test. */
+RT_FALLBACK void f_00469df0(void) { rt_unsup(0x469df0, "function is replaced by override.c"); }
+RT_FALLBACK void f_0046c010(void) { rt_unsup(0x46c010, "function is replaced by override.c"); }
+RT_FALLBACK void f_0046c3d0(void) { rt_unsup(0x46c3d0, "function is replaced by override.c"); }
+RT_FALLBACK void f_005dc8b3(void)
+{
+    if (r_ecx != R32(0x726EE8)) rt_unsup(0x5dc8b3, "stack cookie mismatch");
+    r_esp += 4;
+}
+
 #ifdef RT_PROFILE
 /* Snapshot of the guest state at the nth call of a lifted function, for replaying that call in Unicorn
  * (scripts/replay_snapshot.py) and comparing the result: RECOMP_SNAP=<function hex>:<n>[:<output prefix>].
