@@ -52,6 +52,14 @@ def build():
     run(sys.executable, ROOT / "build.py")
 
 
+def flash(argv):
+    cc = os.environ.get("SS_CC") or shutil.which("gcc") or sys.exit("gcc not found; set SS_CC")
+    exe = ROOT / "bin" / "flashrun.exe"
+    exe.parent.mkdir(exist_ok=True)
+    run(cc, "-w", "-O1", ROOT / "runtime" / "flash" / "harness.c", "-o", exe, "-lwinmm", "-lgdi32", "-luser32")
+    run(exe, *argv)
+
+
 def verify():
     import py_compile
     for path in sorted((ROOT / "pipeline").glob("*.py")):
@@ -168,6 +176,11 @@ def main():
     p.add_argument("args", nargs=argparse.REMAINDER)
     u = sub.add_parser("unknowns", help="record or resolve open questions")
     u.add_argument("args", nargs=argparse.REMAINDER)
+    sub.add_parser("swf", help="export a SWF with FFDec and register its functions")
+    fl = sub.add_parser("flash", help="build the headless Flash player and run a SWF: flash movie.swf [frames]")
+    fl.add_argument("args", nargs=argparse.REMAINDER)
+    wb = sub.add_parser("workbench", help="serve the local function workbench (x86 and Flash)")
+    wb.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("build", help="compile and link the host")
     sub.add_parser("all", help="functions + api + lift + build")
     r = sub.add_parser("run", help="run the built host")
@@ -212,6 +225,12 @@ def main():
         run(sys.executable, ROOT / "pipeline" / "progress.py", *args.args)
     elif args.cmd == "unknowns":
         run(sys.executable, ROOT / "pipeline" / "unknowns.py", *args.args)
+    elif args.cmd == "workbench":
+        run(sys.executable, ROOT / "pipeline" / "workbench.py", *args.args)
+    elif args.cmd == "flash":
+        flash(args.args)
+    elif args.cmd == "swf":
+        run(sys.executable, ROOT / "pipeline" / "swf_ingest.py")
     elif args.cmd == "build":
         build()
     elif args.cmd == "all":

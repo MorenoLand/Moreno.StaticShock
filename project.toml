@@ -90,6 +90,13 @@ command  = ""
 provider = "ghidra"
 timeout  = 900
 
+[swf]
+swf          = ""
+ffdec        = ""
+ffdec_sha256 = ""
+out          = "swf"
+timeout      = 300
+
 [lift]
 skip_categories = ["other"]
 skip = []
