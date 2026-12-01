@@ -861,7 +861,7 @@ typedef struct {
 	FlCode code;
 	FlClipAct *acts;
 	int nacts;
-	int sndFlags, sndLoops;
+	int sndFlags, sndLoops, ran;
 	unsigned sndIn;
 	int depth, charId, placeKind;
 	int hasM, hasCx, hasRatio, hasName, hasClipDepth;
@@ -1993,6 +1993,8 @@ static void clip_reset(FlClip *c) {
 	c->cx = fx_id();
 }
 
+static void av_instantiate(FlClip *c);
+static void av_run_inits(FlClip *c);
 static void tag_execute(FlTag *t, FlClip *list, int raise) {
 	switch (t->kind) {
 	case 1: {
@@ -2015,6 +2017,7 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 		}
 		if (isNew) {
 			clip_set_char(c, t->charId);
+			if (raise) av_instantiate(c);
 			/* load and initialize actions run once the frame is in place */
 			if (raise)
 				for (int i = 0; i < c->nacts; i++)
@@ -2034,8 +2037,9 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 	case 4:
 	case 5:
 		/* the frame's script runs once the frame is in place (avm1.c); the
-		   frames a jump passes over run none */
-		if (raise) av_queue(list, &t->code);
+		   frames a jump passes over run none; init actions run once */
+		if (t->kind == 5 && t->ran) break;
+		if (raise) t->ran = t->kind == 5, av_queue(list, &t->code);
 		break;
 	case 6: { /* StartSound */
 		FlSound *s = raise ? movie_sound(list->movie, t->charId) : NULL;
@@ -2082,7 +2086,9 @@ static void clip_advance(FlClip *c, int raise, int children) {
 				else if (c->cur >= 0 && c->cur < m->nframes) {
 					if (prev < 0) list_clear(c);
 					FlFrame *f = &m->frames[c->cur];
-					for (int i = 0; i < f->ntags; i++) tag_execute(&f->tags[i], c, raise);
+					for (int i = 0; i < f->ntags; i++) if (f->tags[i].kind == 5) tag_execute(&f->tags[i], c, raise);
+					if (raise) av_run_inits(c);
+					for (int i = 0; i < f->ntags; i++) if (f->tags[i].kind != 5) tag_execute(&f->tags[i], c, raise);
 				}
 			}
 		}
@@ -2168,6 +2174,7 @@ static void clip_rewind(FlClip *c, int frame, int raise) {
 			k->acts = e->acts;
 			k->nacts = e->nacts;
 			clip_set_char(k, e->charId);
+			if (raise) av_instantiate(k);
 		} else if (!k->scripted) {
 			k->m = e->m;
 			k->cx = e->cx;

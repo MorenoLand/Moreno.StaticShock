@@ -357,6 +357,19 @@ static AvObj *av_clip_obj(FlClip *c) {
 	return o;
 }
 
+/* a clip of a registered class is made when it is placed, its constructor running then */
+static void av_instantiate(FlClip *c) {
+	FlMovie *pm = c->parent ? c->parent->movie : NULL;
+	FlChar *ch = c->charId && pm ? movie_char(pm, c->charId) : NULL;
+	if (ch && ch->className && *ch->className) av_clip_obj(c);
+}
+
+static void av_run_queue(FlPlayer *p);
+static void av_run_inits(FlClip *c) {
+	FlPlayer *p = clip_root(c)->player;
+	if (p) av_run_queue(p);
+}
+
 /* the clip went away: its object stays, but names nothing */
 static void av_clip_gone(FlClip *c) {
 	FlPlayer *p;
@@ -2263,11 +2276,21 @@ static void av_run_code_block(FlPlayer *p, FlClip *t, const unsigned char *code,
 static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 	FlPlayer *p = F->p;
 	int ip = 0;
-	while (ip >= 0 && ip < len && F->steps++ < 200000 && !F->done && !p->throwing) {
+	while (ip >= 0 && ip < len && F->steps++ < 50000000 && !F->done && !p->throwing) {
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
-		if (av_diag > 3) fprintf(stderr, "op %02X ip=%d len=%d depth=%d\n", op, ip - 1, len, depth);
+		if (av_diag > 3) {
+			fprintf(stderr, "op %02X ip=%d len=%d depth=%d sp=%d", op, ip - 1, len, depth, st.n);
+			if (st.n) {
+				AvVal tv = st.v[st.n - 1];
+				if (tv.t == AV_NUM) fprintf(stderr, " top=%g", tv.n);
+				else if (tv.t == AV_STR) av_esc(" top=", tv.s), ip += 0;
+				else if (tv.t == AV_BOOL) fprintf(stderr, " top=%s", tv.n ? "true" : "false");
+				else fprintf(stderr, " top=t%d", tv.t);
+			}
+			if (!(st.n && st.v[st.n - 1].t == AV_STR)) fputc('\n', stderr);
+		}
 		if (!op) break;
 		if (op & 0x80) {
 			if (ip + 2 > len) break;
