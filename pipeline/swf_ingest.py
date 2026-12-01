@@ -24,8 +24,8 @@ def sha256(path):
 
 def settings():
     s = tomllib.loads((ROOT / "project.toml").read_text(encoding="utf-8")).get("swf", {})
-    swf = Path(os.environ.get("SS_SWF") or s.get("swf") or "")
-    ffdec = Path(os.environ.get("SS_FFDEC") or s.get("ffdec") or "")
+    swf = ROOT / (os.environ.get("SS_SWF") or s.get("swf") or "")
+    ffdec = ROOT / (os.environ.get("SS_FFDEC") or s.get("ffdec") or "")
     if not swf.is_file():
         sys.exit("SWF not found; set [swf].swf in project.toml or SS_SWF")
     if not ffdec.is_file():

@@ -384,6 +384,10 @@ static int snd_device(void)
 	if (!snd_cs_ready) { InitializeCriticalSection(&snd_cs); snd_cs_ready = 1; }
 	if (snd_dev_open) return 1;
 	if (snd_dev_failed) return 0;
+#ifdef SND_NULL
+	snd_dev_failed = 1;
+	return 0;
+#endif
 	if (!snd_winmm) snd_winmm = LoadLibraryA("winmm.dll");
 	if (!snd_winmm) { snd_dev_failed = 1; return 0; }
 	snd_woOpen = (SndWaveOutOpen)(void (*)(void))GetProcAddress(snd_winmm, "waveOutOpen");

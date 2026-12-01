@@ -167,6 +167,13 @@ static void av_drop(AvVal *v) {
 	*v = av_undef();
 }
 
+static int av_diag;
+static void av_esc(const char *what, const char *s) {
+	fputs(what, stderr);
+	for (; *s; s++) if ((unsigned char)*s < 32 || (unsigned char)*s > 126) fprintf(stderr, "\\x%02X", (unsigned char)*s);
+	else fputc(*s, stderr);
+	fputc('\n', stderr);
+}
 static int av_version(FlPlayer *p) { return p && p->movie ? p->movie->version : 6; }
 
 static char *av_numstr(double n, char *buf, size_t cap) {
@@ -1029,11 +1036,13 @@ static void av_run_queue(FlPlayer *p) {
 			av_drop(&fn), av_drop(&j.arg);
 			free(j.event);
 		} else if (j.target) {
+			if (av_diag > 1) fprintf(stderr, "avm1: job len=%d\n", j.code.len);
 			AvVal r = av_exec(p, j.target, j.code.code, j.code.len, NULL, NULL, 0, 0);
 			av_drop(&r);
 		}
 		if (p->throwing) {
 			/* nothing caught it */
+			av_diag && fprintf(stderr, "avm1: uncaught throw\n");
 			p->throwing = 0;
 			av_drop(&p->thrown);
 		}
@@ -1057,6 +1066,7 @@ static void av_goto(FlPlayer *p, FlClip *c, AvVal frame, int play) {
 	} else f = av_toint(p, frame) - 1;
 	if (f < 0) f = 0;
 	if (f >= t->movie->nframes) f = t->movie->nframes - 1;
+	if (av_diag > 1) { char *sp = av_clip_path(t); fprintf(stderr, "avm1: goto %s frame %d play=%d\n", sp, f, play); free(sp); }
 	clip_goto(t, f);
 	t->playing = play;
 }
@@ -1697,9 +1707,11 @@ static int av_string_method(FlPlayer *p, const char *s, const char *name, AvVal 
 	return 1;
 }
 
+static double av_epoch, av_sim_ms;
 static double av_now_ms(void) {
 	FILETIME ft;
 	ULARGE_INTEGER u;
+	if (av_epoch > 0) return av_epoch + av_sim_ms;
 	GetSystemTimeAsFileTime(&ft);
 	u.LowPart = ft.dwLowDateTime;
 	u.HighPart = ft.dwHighDateTime;
@@ -2251,10 +2263,11 @@ static void av_run_code_block(FlPlayer *p, FlClip *t, const unsigned char *code,
 static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 	FlPlayer *p = F->p;
 	int ip = 0;
-	while (ip < len && F->steps++ < 200000 && !F->done && !p->throwing) {
+	while (ip >= 0 && ip < len && F->steps++ < 200000 && !F->done && !p->throwing) {
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
+		if (av_diag > 3) fprintf(stderr, "op %02X ip=%d len=%d depth=%d\n", op, ip - 1, len, depth);
 		if (!op) break;
 		if (op & 0x80) {
 			if (ip + 2 > len) break;
@@ -2275,6 +2288,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			if (sc.target) clip_timeline(sc.target)->playing = 1;
 			break;
 		case 0x07:
+			if (av_diag > 1 && sc.target) { char *sp = av_clip_path(clip_timeline(sc.target)); fprintf(stderr, "avm1: stop %s at frame %d\n", sp, clip_timeline(sc.target)->cur); free(sp); }
 			if (sc.target) clip_timeline(sc.target)->playing = 0;
 			break;
 		case 0x08: /* ToggleQuality */
@@ -2284,6 +2298,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			if (sc.target && dl >= 2) {
 				FlClip *t = clip_timeline(sc.target);
 				int f = rd16(d);
+				if (av_diag > 1) fprintf(stderr, "avm1: GotoFrame %d (clip frame %d)\n", f, t->cur);
 				if (t->movie && f < t->movie->nframes) clip_goto(t, f);
 				t->playing = 0;
 			}
@@ -2656,7 +2671,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			char *name;
 			a = st_pop(&st);
 			name = av_tostr(p, a);
-			st_push(&st, av_get_var(&sc, name));
+			{ AvVal gv = av_get_var(&sc, name); if (av_diag > 2 && gv.t == AV_UNDEF) av_esc("avm1: undefined variable ", name); st_push(&st, gv); }
 			free(name);
 			av_drop(&a);
 			break;
@@ -2785,8 +2800,9 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			}
 			if (n > 32) n = 32;
 			fn = av_get_var(&sc, name);
+			if (av_diag > 1) fprintf(stderr, "avm1: call %s(%d)\n", name, n);
 			if (fn.t == AV_OBJ && (fn.o->kind == AVK_FUNC || fn.o->kind == AVK_SUPER)) r = av_call(p, fn, sc.target ? av_obj(av_clip_obj(sc.target)) : av_undef(), args2, n, depth);
-			else if (!av_global_function(p, &sc, name, args2, n, &r)) r = av_undef();
+			else if (!av_global_function(p, &sc, name, args2, n, &r)) r = av_undef(), av_diag && fprintf(stderr, "avm1: unresolved function %s\n", name);
 			st_push(&st, r);
 			for (int i = 0; i < n; i++) av_drop(&args2[i]);
 			free(name);
@@ -2806,6 +2822,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			if (nm.t == AV_UNDEF || (nm.t == AV_STR && !*nm.s)) r = av_call(p, obj, av_undef(), args2, n, depth);
 			else {
 				char *name = av_tostr(p, nm);
+				if (av_diag > 1) fprintf(stderr, "avm1: method %s(%d)\n", name, n);
 				r = av_call_method(p, obj, name, args2, n, depth);
 				free(name);
 			}
@@ -2828,6 +2845,8 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			if (n > 32) n = 32;
 			if (op == 0x53) ctor = nm.t == AV_UNDEF || !*name ? av_copy(holder) : av_get_member(p, holder, name);
 			else ctor = av_get_var(&sc, name);
+			if (av_diag > 1) av_esc("avm1: new ", name);
+			if (ctor.t != AV_OBJ && av_diag) fprintf(stderr, "avm1: new %s: constructor is not an object\n", name);
 			st_push(&st, av_construct(p, ctor, name, args2, n, depth));
 			for (int i = 0; i < n; i++) av_drop(&args2[i]);
 			free(name);
@@ -3076,6 +3095,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			break;
 		default:
 			/* actions not taken up yet are passed over */
+			av_diag && fprintf(stderr, "avm1: unhandled action 0x%02X\n", op);
 			break;
 		}
 	}

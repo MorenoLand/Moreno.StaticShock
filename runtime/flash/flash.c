@@ -1398,6 +1398,8 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 	}
 	end = r->pos + (size_t)len;
 	if (end > r->n) return 0;
+	size_t tagWhole = r->n;
+	r->n = end;
 	switch (type) {
 	case 1: /* ShowFrame */
 		m->cur = m->cur < 0 || m->cur >= m->nframes - 1 ? -1 : m->cur + 1;
@@ -1715,6 +1717,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 		break;
 	}
 	rd_align(r);
+	r->n = tagWhole;
 	r->pos = end;
 	return 1;
 }
@@ -2750,6 +2753,7 @@ static void flash_player_tick(FlPlayer *p, long long now, int playing) {
 	long long step = p->now ? now - p->now : 0;
 	int steps;
 	p->now = now;
+	av_sim_ms = (double)now;
 	if (!p->last) p->last = now;
 	flv_tick_all(p, step);
 	av_run_intervals(p);

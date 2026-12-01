@@ -1,5 +1,52 @@
+#define SND_NULL 1
 #include "host.h"
 #include "flash.c"
+static unsigned crc32b(unsigned crc, const unsigned char *p, size_t n) {
+	crc = ~crc;
+	while (n--) { crc ^= *p++; for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320u & -(crc & 1)); }
+	return ~crc;
+}
+static void png_chunk(FILE *f, const char *type, const unsigned char *d, size_t n) {
+	unsigned char b[4] = {(unsigned char)(n >> 24), (unsigned char)(n >> 16), (unsigned char)(n >> 8), (unsigned char)n};
+	unsigned c = crc32b(0, (const unsigned char *)type, 4);
+	fwrite(b, 1, 4, f), fwrite(type, 1, 4, f), fwrite(d, 1, n, f);
+	c = crc32b(c, d, n);
+	b[0] = (unsigned char)(c >> 24), b[1] = (unsigned char)(c >> 16), b[2] = (unsigned char)(c >> 8), b[3] = (unsigned char)c;
+	fwrite(b, 1, 4, f);
+}
+static void png_write(const char *path, int w, int h, const unsigned *px) {
+	size_t raw = (size_t)h * (1 + (size_t)w * 3), pos = 0, z = 0;
+	unsigned char *rows = (unsigned char *)malloc(raw), *out = (unsigned char *)malloc(raw + raw / 65535 * 5 + 64), hdr[13];
+	unsigned a = 1, b = 0;
+	FILE *f = fopen(path, "wb");
+	for (int y = 0; y < h; y++) {
+		rows[pos++] = 0;
+		for (int x = 0; x < w; x++) {
+			unsigned p = px[(size_t)y * w + x], ia = 255 - (p >> 24);
+			rows[pos++] = (unsigned char)(p >> 16 & 255) + ia > 255 ? 255 : (unsigned char)((p >> 16 & 255) + ia);
+			rows[pos++] = (unsigned char)(p >> 8 & 255) + ia > 255 ? 255 : (unsigned char)((p >> 8 & 255) + ia);
+			rows[pos++] = (unsigned char)(p & 255) + ia > 255 ? 255 : (unsigned char)((p & 255) + ia);
+		}
+	}
+	out[z++] = 0x78, out[z++] = 0x01;
+	for (size_t i = 0; i < raw; i += 65535) {
+		size_t n = raw - i < 65535 ? raw - i : 65535;
+		out[z++] = i + n >= raw, out[z++] = (unsigned char)n, out[z++] = (unsigned char)(n >> 8), out[z++] = (unsigned char)~n, out[z++] = (unsigned char)(~n >> 8);
+		memcpy(out + z, rows + i, n), z += n;
+	}
+	for (size_t i = 0; i < raw; i++) { a = (a + rows[i]) % 65521; b = (b + a) % 65521; }
+	out[z++] = (unsigned char)(b >> 8), out[z++] = (unsigned char)b, out[z++] = (unsigned char)(a >> 8), out[z++] = (unsigned char)a;
+	hdr[0] = (unsigned char)(w >> 24), hdr[1] = (unsigned char)(w >> 16), hdr[2] = (unsigned char)(w >> 8), hdr[3] = (unsigned char)w;
+	hdr[4] = (unsigned char)(h >> 24), hdr[5] = (unsigned char)(h >> 16), hdr[6] = (unsigned char)(h >> 8), hdr[7] = (unsigned char)h;
+	hdr[8] = 8, hdr[9] = 2, hdr[10] = hdr[11] = hdr[12] = 0;
+	fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+	png_chunk(f, "IHDR", hdr, 13), png_chunk(f, "IDAT", out, z), png_chunk(f, "IEND", out, 0);
+	fclose(f), free(rows), free(out);
+}
+static void clip_dump(FlClip *c, int depth) {
+	fprintf(stderr, "%*s%s char=%d frame=%d/%d playing=%d visible=%d children=%d\n", depth * 2, "", c->name ? c->name : "(unnamed)", c->charId, c->cur, c->movie ? c->movie->nframes : 0, c->playing, c->visible, c->nlist);
+	if (depth < 3) for (int i = 0; i < c->nlist && i < 40; i++) if (c->list[i]) clip_dump(c->list[i], depth + 1);
+}
 int main(int argc, char **argv) {
 	FILE *f;
 	unsigned char *buf;
@@ -15,6 +62,8 @@ int main(int argc, char **argv) {
 	buf = (unsigned char *)malloc(n);
 	if (fread(buf, 1, n, f) != (size_t)n) return fprintf(stderr, "read failed\n"), 2;
 	fclose(f);
+	av_diag = getenv("FLASH_DIAG") ? atoi(getenv("FLASH_DIAG")) : 0;
+	av_epoch = getenv("FLASH_EPOCH_MS") ? atof(getenv("FLASH_EPOCH_MS")) : 1700000000000.0;
 	if (!(p = flash_player_open(buf, (size_t)n, argv[1], now))) return fprintf(stderr, "movie_load failed\n"), 1;
 	for (int i = 0; i < p->movie->nabc; i++) {
 		A2Abc *a = a2_parse(p->movie->abc[i], p->movie->abcLen[i]);
@@ -23,14 +72,21 @@ int main(int argc, char **argv) {
 		else a2_start(a, p->movie->docClass);
 	}
 	frame = 1000.0 / (p->movie->rate > 0 ? p->movie->rate : 12);
-	for (int i = 1; i <= frames; i++) flash_player_tick(p, now + (long long)(i * frame + 1), 1);
+	for (int i = 1, lc = -2, lp = -1; i <= frames; i++) {
+		flash_player_tick(p, now + (long long)(i * frame + 1), 1);
+		if (av_diag > 1 && (p->root->cur != lc || p->root->playing != lp)) fprintf(stderr, "root: tick %d frame %d playing %d\n", i, p->root->cur, p->root->playing), lc = p->root->cur, lp = p->root->playing;
+	}
 	memset(&cv, 0, sizeof cv);
 	cv.w = (int)(p->movie->fw > 0 ? p->movie->fw / 20 : 550), cv.h = (int)(p->movie->fh > 0 ? p->movie->fh / 20 : 400);
 	cv.px = (unsigned *)calloc((size_t)cv.w * cv.h, 4);
 	cv.clip = rect_make(0, 0, cv.w, cv.h);
+	if (av_diag > 1) fprintf(stderr, "root before draw: frame %d playing %d\n", p->root->cur, p->root->playing);
 	flash_player_draw(p, &cv, cv.clip);
+	if (av_diag > 1) fprintf(stderr, "root after draw: frame %d playing %d\n", p->root->cur, p->root->playing);
 	for (size_t i = 0; i < (size_t)cv.w * cv.h; i++) h = (h ^ cv.px[i]) * 1099511628211ULL;
 	fprintf(stderr, "frames=%d size=%dx%d fnv1a=%016llx\n", frames, cv.w, cv.h, h);
+	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--info")) fprintf(stderr, "version=%d rate=%g err=%d\n", p->movie->version, p->movie->rate, p->movie->err), clip_dump(p->root, 0);
+	for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--png")) png_write(argv[i + 1], cv.w, cv.h, cv.px);
 	flash_player_free(p);
 	return 0;
 }
