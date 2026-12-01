@@ -2201,6 +2201,7 @@ static int button_active(FlInst *b, int hitFirst);
 
 #include "avm1.c"
 #include "avm2.c"
+#include "avm2vm.c"
 #include "flv.c"
 
 /* Drawing. */

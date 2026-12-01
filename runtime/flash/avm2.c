@@ -17,6 +17,7 @@ typedef struct {
 	unsigned *uints;
 	double *doubles;
 	A2Str *strs;
+	char **cs;
 	A2Ns *nss;
 	A2NsSet *nssets;
 	A2Multi *multis;
@@ -25,6 +26,7 @@ typedef struct {
 	A2Cls *classes;
 	A2Cls *scripts;
 	A2Body *bodies;
+	A2Body **byMethod;
 } A2Abc;
 
 static unsigned a2_u30(A2Rd *r) {
@@ -91,6 +93,11 @@ static A2Abc *a2_parse(const unsigned char *p, size_t n) {
 		if (r.pos + len > r.n) { r.err = 1; break; }
 		a->strs[i].s = r.p + r.pos, a->strs[i].len = len, r.pos += len;
 	}
+	a->cs = (char **)calloc(a->nstr ? a->nstr : 1, sizeof(char *));
+	for (unsigned i = 1; i < a->nstr && !r.err; i++) {
+		a->cs[i] = (char *)malloc((size_t)a->strs[i].len + 1);
+		memcpy(a->cs[i], a->strs[i].s, a->strs[i].len), a->cs[i][a->strs[i].len] = 0;
+	}
 	a->nns = a2_u30(&r), a->nss = (A2Ns *)a2_alloc(&r, a->nns, sizeof(A2Ns));
 	for (unsigned i = 1; i < a->nns && !r.err; i++) a->nss[i].ns_kind = a2_u8(&r), a->nss[i].ns_name = a2_u30(&r);
 	a->nnsset = a2_u30(&r), a->nssets = (A2NsSet *)a2_alloc(&r, a->nnsset, sizeof(A2NsSet));
@@ -143,6 +150,8 @@ static A2Abc *a2_parse(const unsigned char *p, size_t n) {
 		for (unsigned k = 0; k < b->nexc && !r.err; k++) b->exc[k].from = a2_u30(&r), b->exc[k].to = a2_u30(&r), b->exc[k].target = a2_u30(&r), b->exc[k].type = a2_u30(&r), b->exc[k].var = a2_u30(&r);
 		b->ntraits = a2_u30(&r), b->traits = a2_traits(&r, b->ntraits);
 	}
+	a->byMethod = (A2Body **)calloc(a->nmethod ? a->nmethod : 1, sizeof(A2Body *));
+	for (unsigned i = 0; i < a->nbody && !r.err; i++) if (a->bodies[i].method < a->nmethod) a->byMethod[a->bodies[i].method] = &a->bodies[i];
 	if (r.err || a->major != 46 || a->minor != 16) {
 		free(a);
 		return NULL;
@@ -164,6 +173,8 @@ static void a2_name(const A2Abc *a, unsigned mi, char *out, size_t cap) {
 
 static void a2_free(A2Abc *a) {
 	if (!a) return;
+	for (unsigned i = 1; i < a->nstr; i++) free(a->cs[i]);
+	free(a->cs), free(a->byMethod);
 	free(a->ints), free(a->uints), free(a->doubles), free(a->strs), free(a->nss);
 	for (unsigned i = 1; i < a->nnsset; i++) free(a->nssets[i].ns);
 	free(a->nssets);

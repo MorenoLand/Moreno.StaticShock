@@ -18,9 +18,9 @@ int main(int argc, char **argv) {
 	if (!(p = flash_player_open(buf, (size_t)n, argv[1], now))) return fprintf(stderr, "movie_load failed\n"), 1;
 	for (int i = 0; i < p->movie->nabc; i++) {
 		A2Abc *a = a2_parse(p->movie->abc[i], p->movie->abcLen[i]);
-		if (a) a2_dump(a, stdout);
-		else fprintf(stdout, "abc %d: parse failed\n", i);
-		a2_free(a);
+		if (!a) fprintf(stdout, "abc %d: parse failed\n", i);
+		else if (argc > 3 && !strcmp(argv[3], "--abc")) a2_dump(a, stdout);
+		else a2_start(a, p->movie->docClass);
 	}
 	frame = 1000.0 / (p->movie->rate > 0 ? p->movie->rate : 12);
 	for (int i = 1; i <= frames; i++) flash_player_tick(p, now + (long long)(i * frame + 1), 1);
