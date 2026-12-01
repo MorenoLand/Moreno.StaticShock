@@ -361,6 +361,7 @@ static AvObj *av_clip_obj(FlClip *c) {
 static void av_instantiate(FlClip *c) {
 	FlMovie *pm = c->parent ? c->parent->movie : NULL;
 	FlChar *ch = c->charId && pm ? movie_char(pm, c->charId) : NULL;
+	if (av_diag > 1) fprintf(stderr, "place char=%d cls=%s\n", c->charId, ch && ch->className ? ch->className : "-");
 	if (ch && ch->className && *ch->className) av_clip_obj(c);
 }
 
@@ -1928,6 +1929,7 @@ static AvVal av_call_method(FlPlayer *p, AvVal obj, const char *name, AvVal *arg
 		if (o->kind == AVK_NATIVE && !_stricmp(o->native, "Object") && !_stricmp(name, "registerClass") && n > 1) {
 			/* Object.registerClass(linkage, Class): clips of the exported character are of the class */
 			char *link = av_tostr(p, args[0]);
+			if (av_diag > 1) fprintf(stderr, "registerClass %s found=%d type=%d\n", link, movie_exported(p->movie, link) != NULL, args[1].t);
 			FlChar *ch = movie_exported(p->movie, link);
 			if (ch) av_set_prop(p->global, link, args[1]), free(ch->className), ch->className = gui_strdup(link);
 			free(link);
@@ -2043,6 +2045,16 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 	}
 	if (ctor.t == AV_OBJ && ctor.o->kind == AVK_NATIVE) name = ctor.o->native;
 	if (!name) return av_obj(av_new(p, AVK_OBJECT));
+	{
+		static const struct { const char *cls, *keys[6]; double def[6]; } shapes[] = {{"Point", {"x", "y"}, {0, 0}}, {"Rectangle", {"x", "y", "width", "height"}, {0, 0, 0, 0}}, {"Matrix", {"a", "b", "c", "d", "tx", "ty"}, {1, 0, 0, 1, 0, 0}}};
+		for (size_t s = 0; s < sizeof shapes / sizeof shapes[0]; s++) {
+			if (_stricmp(name, shapes[s].cls)) continue;
+			o = av_new(p, AVK_OBJECT);
+			o->proto = p->objectProto;
+			for (int k = 0; k < 6 && shapes[s].keys[k]; k++) av_set_prop(o, shapes[s].keys[k], av_num(k < n && args[k].t != AV_UNDEF ? av_tonum(p, args[k]) : shapes[s].def[k]));
+			return av_obj(o);
+		}
+	}
 	if (!_stricmp(name, "NetConnection")) return av_obj(av_new(p, AVK_NETCONN));
 	if (!_stricmp(name, "NetStream")) return av_obj(av_new(p, AVK_NETSTREAM));
 	if (!_stricmp(name, "LoadVars")) return av_obj(av_new(p, AVK_LOADVARS));
@@ -2165,6 +2177,7 @@ static int av_global_function(FlPlayer *p, AvScope *sc, const char *name, AvVal 
 		*ret = av_str(s);
 		free(s);
 	} else if (!_stricmp(name, "Boolean")) *ret = av_bool(n && av_tobool(p, args[0]));
+	else if (!_stricmp(name, "ASSetPropFlags")) *ret = av_undef();
 	else if (!_stricmp(name, "parseInt")) {
 		char *s = n ? av_tostr(p, args[0]) : gui_strdup("");
 		char *end;
@@ -2276,7 +2289,7 @@ static void av_run_code_block(FlPlayer *p, FlClip *t, const unsigned char *code,
 static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 	FlPlayer *p = F->p;
 	int ip = 0;
-	while (ip >= 0 && ip < len && F->steps++ < 50000000 && !F->done && !p->throwing) {
+	while (ip >= -(depth ? 0 : 8192) && ip < len && F->steps++ < 50000000 && !F->done && !p->throwing) {
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
@@ -3087,6 +3100,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 		/* flow */
 		case 0x99: /* Jump */
 			ip += (short)rd16(d);
+			if (av_diag > 3) fprintf(stderr, "jump -> %d bytes=%02x %02x %02x\n", ip, ip >= -8192 && ip < len ? code[ip] : 0, ip >= -8192 && ip + 1 < len ? code[ip + 1] : 0, ip >= -8192 && ip + 2 < len ? code[ip + 2] : 0);
 			break;
 		case 0x9D: /* If */
 			a = st_pop(&st);
@@ -3755,6 +3769,17 @@ static void av_init_globals(FlPlayer *p) {
 	p->movieClipProto = av_new(p, AVK_OBJECT);
 	p->movieClipProto->proto = p->objectProto;
 	for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) av_native(p, natives[i]);
+	{
+		AvObj *fl = av_new(p, AVK_OBJECT), *geom = av_new(p, AVK_OBJECT), *disp = av_new(p, AVK_OBJECT), *filt = av_new(p, AVK_OBJECT);
+		static const char *shapes[] = {"Point", "Rectangle", "Matrix", "ColorTransform"};
+		for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+			AvObj *n = av_new(p, AVK_NATIVE);
+			n->native = gui_strdup(shapes[i]);
+			av_set_prop(geom, shapes[i], av_obj(n));
+		}
+		av_set_prop(fl, "geom", av_obj(geom)), av_set_prop(fl, "display", av_obj(disp)), av_set_prop(fl, "filters", av_obj(filt));
+		av_set_prop(p->global, "flash", av_obj(fl));
+	}
 	for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) av_set_prop(p->global, builtins[i].name, av_obj(av_new(p, builtins[i].kind)));
 }
 
