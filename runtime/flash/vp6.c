@@ -1,5 +1,5 @@
 /*
- * gs2vp6.c - VP6 (VP6F as stored in FLV) video decoder.
+ * vp6.c - VP6 (VP6F as stored in FLV) video decoder.
  *
  * This is a C port of the VP6 decoder from NihAV (nihav-duck vp6.rs, vp56.rs,
  * vpcommon.rs, vp6data.rs plus the helpers it uses from nihav-codec-support

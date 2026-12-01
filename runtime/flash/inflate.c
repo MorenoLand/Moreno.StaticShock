@@ -1,4 +1,4 @@
-/* zlib inflate after Mark Adler's puff, taken from the HexaEngine client runtime. */
+/* zlib inflate after Mark Adler's puff, as used by the player. */
 typedef struct {
 	const unsigned char *in;
 	size_t inlen, incnt;

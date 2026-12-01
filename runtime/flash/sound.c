@@ -1,5 +1,5 @@
-/* gs2sound.c - sound for the Flash player: SWF/FLV sound decoding and a waveOut mixer.
-   #included by gs2flash.c after windows.h. Everything is static and prefixed snd_/Snd.
+/* sound.c - sound for the Flash player: SWF/FLV sound decoding and a waveOut mixer.
+   #included by flash.c after windows.h. Everything is static and prefixed snd_/Snd.
 
    Output is 44100 Hz stereo signed 16-bit through waveOut (winmm.dll loaded at run time).
    A mixer thread fills a small ring of buffers from the active voices (clips) and streams.

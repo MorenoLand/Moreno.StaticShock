@@ -1,7 +1,7 @@
 /* NetStream for the Flash player: an FLV file from the movie's folder,
-   played in time; its video frames (VP6, gs2vp6.c) are decoded in order up to
+   played in time; its video frames (VP6, vp6.c) are decoded in order up to
    the time played and the last one is what a Video object attached to the
-   stream shows. Sound is not played. Included by gs2flash.c. */
+   stream shows. Sound is not played. Included by flash.c. */
 
 #include "vp6.c"
 

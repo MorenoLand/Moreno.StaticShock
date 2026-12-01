@@ -1,12 +1,12 @@
-/* The client's own Flash player, for GuiFlash: a SWF movie is read tag by tag
+/* The Flash player: a SWF movie is read tag by tag
    into frames and characters (shapes, sprites, fonts, texts, edit texts,
    buttons, JPEG bitmaps), played on a display list of clips and drawn onto
    the canvas. Shapes go through the client's tessellator (trapezoids per
    fill style, joined into triangle strips) and are filled flat, with a
    gradient picture or with a bitmap; outlines are drawn as lines. Where the
    client falls short of Flash it plays as Flash does: frame scripts and
-   button actions run (gs2avm1.c), NetStream plays FLV video (gs2flv.c),
-   masks hide, lossless bitmaps show, SWF sound plays (gs2sound.c). Included by gs2win.c. */
+   button actions run (avm1.c), NetStream plays FLV video (flv.c),
+   masks hide, lossless bitmaps show, SWF sound plays (sound.c). Included by harness.c. */
 
 #include "sound.c"
 
@@ -1080,7 +1080,7 @@ static int push_values(const unsigned char *d, int len, char out[][128], int max
 	return n;
 }
 
-/* DoAction / DoInitAction: the records are kept for the interpreter (gs2avm1.c);
+/* DoAction / DoInitAction: the records are kept for the interpreter (avm1.c);
    Object.registerClass in the client's shape names a character's class. */
 static void rd_actions(FlRd *r, FlMovie *m, int kind) {
 	int codes[6], ncodes = 0;
@@ -1559,7 +1559,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 		movie_add_char(m, c);
 		break;
 	}
-	case 60: { /* DefineVideoStream: frames come from a NetStream (gs2avm1.c) */
+	case 60: { /* DefineVideoStream: frames come from a NetStream (avm1.c) */
 		FlChar *c = char_new((int)rd_u16(r), FLC_VIDEO);
 		rd_u16(r);
 		c->vw = (int)rd_u16(r);
@@ -1818,7 +1818,7 @@ typedef struct {
 	FlClip *spriteClip; /* a sprite in a button */
 	void **recInst;     /* a button's records: FlInst * each */
 	int nrec;
-	void *stream; /* a video: the NetStream attached (an AvObj of gs2avm1.c) */
+	void *stream; /* a video: the NetStream attached (an AvObj of avm1.c) */
 } FlInst;
 
 struct FlClip {
@@ -1840,7 +1840,7 @@ struct FlClip {
 	FlClip *under; /* the root's: the button clip under the mouse, and the button held */
 	int mdown;
 	FlPlayer *player; /* the root's player */
-	void *obj;        /* the script object of the clip (gs2avm1.c), made when a script reaches it */
+	void *obj;        /* the script object of the clip (avm1.c), made when a script reaches it */
 	int bstate;       /* a button: 0 idle, 1 over, 2 down, 3 down with the mouse outside */
 	int scripted;     /* a script moved, scaled, turned or coloured the clip: the timeline no longer does */
 	int fresh;        /* placed during this frame: it moves on from the next one */
@@ -2030,7 +2030,7 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 		break;
 	case 4:
 	case 5:
-		/* the frame's script runs once the frame is in place (gs2avm1.c); the
+		/* the frame's script runs once the frame is in place (avm1.c); the
 		   frames a jump passes over run none */
 		if (raise) av_queue(list, &t->code);
 		break;
@@ -2677,7 +2677,7 @@ static FlClip *clip_hit(FlClip *c, FlMat m, float px, float py) {
 	return NULL;
 }
 
-/* The player of a GuiFlash: the root clip with the movie, its scripts and
+/* The player: the root clip with the movie, its scripts and
    streams. path is the movie's file, with FlashVars after a ?; they become
    variables of the root, as a page's movie url gives them. */
 static FlPlayer *flash_player_open(const unsigned char *data, size_t n, const char *path, long long now) {

@@ -1,10 +1,10 @@
-/* ActionScript 1 and 2 (AVM1) for the Flash player of gs2flash.c, which the
+/* ActionScript 1 and 2 (AVM1) for the Flash player of flash.c, which the
    client does not have: frame scripts, button actions, timeline control,
    variables, clip properties (_x, _width, _alpha, ...) and methods
    (gotoAndStop, loadMovie, startDrag, ...), plain objects, NetConnection,
-   NetStream and Video (the FLV and its VP6 frames come from gs2flv.c). Values
+   NetStream and Video (the FLV and its VP6 frames come from flv.c). Values
    follow Flash Player's conversions; names compare without case, as in SWF
-   files before version 7. Included by gs2flash.c. */
+   files before version 7. Included by flash.c. */
 
 enum { AV_UNDEF, AV_NULL, AV_BOOL, AV_NUM, AV_STR, AV_OBJ };
 enum {
@@ -60,7 +60,7 @@ struct AvObj {
 	AvObj *parent; /* an XML node's parent */
 	FlClip *colorClip; /* a Color object's clip */
 	double date;      /* a Date: milliseconds since 1970 */
-	int sound;        /* a Sound: the voice it plays (gs2sound.c) */
+	int sound;        /* a Sound: the voice it plays (sound.c) */
 	void *soundClip;  /* and the sound it was given (attachSound) */
 	char *native;     /* AVK_NATIVE: which constructor */
 	AvVal superThis;  /* AVK_SUPER: the object the method runs on */
