@@ -922,6 +922,10 @@ struct FlMovie {
 	int streamFmt, streamRate, streamIs16, streamStereo, streamId; /* SoundStreamHead: the stream the frames carry */
 	FlMovie **owned; /* sprite movies, freed with this one */
 	int nowned;
+	unsigned char **abc; /* DoABC: the ABC files of the movie, run by avm2.c */
+	size_t *abcLen;
+	int nabc;
+	char *docClass; /* SymbolClass: the class of character 0, the document class */
 };
 
 static void movie_free(FlMovie *m);
@@ -1678,6 +1682,31 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 		}
 		break;
 	}
+	case 72:
+	case 82: { /* DoABC2 and DoABC: an ABC file, flags and name first in DoABC2 */
+		size_t body;
+		if (type == 82) {
+			rd_u32(r);
+			free(rd_string(r));
+		}
+		body = end > r->pos ? end - r->pos : 0;
+		m->abc = (unsigned char **)realloc(m->abc, (size_t)(m->nabc + 1) * sizeof(unsigned char *));
+		m->abcLen = (size_t *)realloc(m->abcLen, (size_t)(m->nabc + 1) * sizeof(size_t));
+		m->abc[m->nabc] = (unsigned char *)malloc(body ? body : 1);
+		memcpy(m->abc[m->nabc], r->p + r->pos, body);
+		m->abcLen[m->nabc++] = body;
+		break;
+	}
+	case 76: { /* SymbolClass: character 0 names the document class */
+		int count = (int)rd_u16(r);
+		for (int i = 0; i < count && r->pos < end; i++) {
+			int id = (int)rd_u16(r);
+			char *name = rd_string(r);
+			if (id == 0 && !m->docClass) m->docClass = name;
+			else free(name);
+		}
+		break;
+	}
 	case 59: /* DoInitAction: looked at once, not kept */
 		rd_u16(r);
 		rd_actions(r, m, 5);
@@ -1729,6 +1758,8 @@ static FlMovie *movie_load(const unsigned char *data, size_t n) {
 
 static void movie_free(FlMovie *m) {
 	if (!m) return;
+	for (int i = 0; i < m->nabc; i++) free(m->abc[i]);
+	free(m->abc), free(m->abcLen), free(m->docClass);
 	for (int i = 0; i < m->nframes; i++) {
 		for (int j = 0; j < m->frames[i].ntags; j++) {
 			FlTag *tg = &m->frames[i].tags[j];
@@ -2169,6 +2200,7 @@ static void clip_goto(FlClip *c, int frame) {
 static int button_active(FlInst *b, int hitFirst);
 
 #include "avm1.c"
+#include "avm2.c"
 #include "flv.c"
 
 /* Drawing. */
