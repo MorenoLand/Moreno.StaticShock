@@ -65,12 +65,12 @@ def native(swf, title):
     swf = Path(swf).resolve()
     out, bld = ROOT / "bin", ROOT / "build"
     out.mkdir(exist_ok=True), bld.mkdir(exist_ok=True)
-    run(sys.executable, ROOT / "pipeline" / "avm1_lift.py", swf, "--out", bld / (swf.stem + "_lifted.c"), "--embed", bld / (swf.stem + "_swf.h"))
+    run(sys.executable, ROOT / "pipeline" / "avm1_lift.py", swf, "--out", bld / (swf.stem + "_lifted.c"))
     dump, rip = bld / (swf.stem + "_rip.exe"), bld / (swf.stem + "_snap.bin")
-    run(cc, "-w", "-O1", ROOT / "runtime" / "flash" / "harness.c", "-o", dump, "-lwinmm", "-lgdi32", "-luser32")
+    run(cc, "-w", "-O1", "-DSND_NULL", ROOT / "runtime" / "flash" / "harness.c", "-o", dump, "-lwinmm", "-lgdi32", "-luser32")
     run(dump, swf, "5", env={"FLASH_SNAP": str(rip)})
     run(sys.executable, ROOT / "pipeline" / "rip_res.py", rip, bld / (swf.stem + "_snap.h"))
-    run(cc, "-w", "-O1", "-mwindows", "-I" + str(bld), '-DFL_LIFTED_C="%s_lifted.c"' % swf.stem, '-DFL_EMBED_SWF="%s_swf.h"' % swf.stem, '-DFL_SNAP_C="%s_snap.h"' % swf.stem, '-DFL_TITLE="%s"' % (title or swf.stem), ROOT / "runtime" / "flash" / "player.c", "-o", out / (swf.stem + ".exe"), "-lwinmm", "-lgdi32", "-luser32")
+    run(cc, "-w", "-O1", "-mwindows", "-I" + str(bld), '-DFL_LIFTED_C="%s_lifted.c"' % swf.stem, '-DFL_SNAP_C="%s_snap.h"' % swf.stem, '-DFL_TITLE="%s"' % (title or swf.stem), ROOT / "runtime" / "flash" / "player.c", "-o", out / (swf.stem + ".exe"), "-lwinmm", "-lgdi32", "-luser32")
 
 
 def verify():

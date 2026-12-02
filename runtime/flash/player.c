@@ -49,7 +49,7 @@ static void cv_text(Canvas *c, const char *t, int n, int x, int y, unsigned col)
 	SelectObject(tdc, tcur);
 }
 #include "flash.c"
-#ifdef FL_EMBED_SWF
+#if defined(FL_EMBED_SWF) && !defined(FL_SNAP_C)
 #include FL_EMBED_SWF
 #endif
 #ifndef FL_TITLE
@@ -121,7 +121,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
 	MSG msg;
 	HANDLE th;
 	int w, h;
-#ifdef FL_EMBED_SWF
+#ifdef FL_SNAP_C
+	buf = NULL, n = 0;
+#elif defined(FL_EMBED_SWF)
 	buf = fl_embed_swf, n = sizeof fl_embed_swf;
 #else
 	{

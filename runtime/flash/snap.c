@@ -1,8 +1,16 @@
 /* A parsed movie as a build snapshots it: the harness writes the parsed tree once, a native build reads it back and never runs the tag parser. Included by flash.c after FlMovie. */
-static FILE *sn_out;
 static const unsigned char *sn_in;
 static int sn_rd;
 static unsigned char *sn_stream;
+static FlCode **sn_fix;
+static int sn_nfix;
+static size_t (*sn_dead_r)[2];
+static int sn_ndead;
+
+static void sn_dead(size_t a, size_t b) {
+	sn_dead_r = (size_t(*)[2])realloc(sn_dead_r, (size_t)(sn_ndead + 1) * sizeof *sn_dead_r);
+	sn_dead_r[sn_ndead][0] = a, sn_dead_r[sn_ndead++][1] = b;
+}
 #define SN_A(p, n) (sn_rd ? ((p) = (n) > 0 ? calloc((size_t)(n), sizeof *(p)) : NULL) : (p))
 
 static void sn_io(void *p, size_t n) {
@@ -58,7 +66,7 @@ static void sn_code(FlCode *c, int own) {
 		return;
 	}
 	if (!own) {
-		if (sn_rd) c->code = sn_stream + c->lead;
+		if (sn_rd) sn_fix = (FlCode **)realloc(sn_fix, (size_t)(sn_nfix + 1) * sizeof *sn_fix), sn_fix[sn_nfix++] = c;
 		return;
 	}
 	if (sn_rd) c->code = (unsigned char *)malloc((size_t)c->len + 1);
@@ -74,8 +82,7 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 	if (sn_rd) m = (FlMovie *)calloc(1, sizeof *m);
 	sn_io(m, sizeof *m);
 	m->parent = parent;
-	m->stream = NULL;
-	if (sn_rd) m->streamId = 0;
+	if (sn_rd) m->streamId = 0, m->stream = NULL;
 	SN_A(m->owned, m->nowned);
 	for (int i = 0; i < m->nowned; i++) m->owned[i] = sn_movie(m->owned[i], m);
 	SN_A(m->frames, m->nframes);
@@ -170,5 +177,44 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 		sn_io(m->abc[i], m->abcLen[i]);
 	}
 	sn_str(&m->docClass);
+	return m;
+}
+
+static FlMovie *sn_top(FlMovie *m) {
+	size_t total = fl_stream_total;
+	if (sn_rd) {
+		FlMovie *r;
+		int n;
+		sn_io(&total, sizeof total);
+		sn_stream = (unsigned char *)calloc(total + 16, 1);
+		fl_stream_total = total;
+		r = sn_movie(NULL, NULL);
+		sn_io(&n, 4);
+		for (int i = 0; i < n; i++) {
+			int lead, len;
+			sn_io(&lead, 4), sn_io(&len, 4);
+			sn_io(sn_stream + lead, (size_t)len);
+		}
+		for (int i = 0; i < sn_nfix; i++) sn_fix[i]->code = sn_stream + sn_fix[i]->lead;
+		r->stream = sn_stream;
+		return r;
+	}
+	sn_io(&total, sizeof total);
+	sn_movie(m, NULL);
+	{
+		size_t pos = 0;
+		int n = 0;
+		for (int i = 0; i <= sn_ndead; i++) {
+			size_t a = i < sn_ndead ? sn_dead_r[i][0] : total;
+			if (a > pos) n++;
+			if (i < sn_ndead && sn_dead_r[i][1] > pos) pos = sn_dead_r[i][1];
+		}
+		sn_io(&n, 4);
+		for (int i = 0, pos = 0; i <= sn_ndead; i++) {
+			int a = i < sn_ndead ? (int)sn_dead_r[i][0] : (int)total, len = a - pos;
+			if (len > 0) sn_io(&pos, 4), sn_io(&len, 4), sn_io(m->stream + pos, (size_t)len);
+			if (i < sn_ndead && (int)sn_dead_r[i][1] > pos) pos = (int)sn_dead_r[i][1];
+		}
+	}
 	return m;
 }

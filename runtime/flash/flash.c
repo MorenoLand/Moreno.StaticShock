@@ -819,6 +819,8 @@ typedef struct {
 	int lead, avail;
 } FlCode;
 static size_t fl_stream_total;
+static FILE *sn_out;
+static void sn_dead(size_t a, size_t b);
 #define CODE_AT(c, base, pos) ((c).code = (unsigned char *)(base) + (pos), (c).lead = (int)(pos), (c).avail = (int)(fl_stream_total - (pos)))
 
 /* a button's actions and the mouse transitions (bits of cond) that run them */
@@ -1440,6 +1442,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 	end = r->pos + (size_t)len;
 	if (end > r->n) return 0;
 	size_t tagWhole = r->n;
+	if (sn_out && (type == 2 || type == 6 || type == 8 || type == 10 || type == 11 || type == 13 || type == 14 || type == 19 || type == 20 || type == 21 || type == 22 || type == 32 || type == 33 || type == 35 || type == 36 || type == 37 || type == 48 || type == 75 || type == 83 || type == 87)) sn_dead(r->pos, end);
 	r->n = end;
 	switch (type) {
 	case 1: /* ShowFrame */
@@ -1770,6 +1773,12 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 #include FL_SNAP_C
 #endif
 
+#ifdef FL_SNAP_C
+static FlMovie *movie_load(const unsigned char *data, size_t n) {
+	sn_in = (const unsigned char *)fl_snap, sn_rd = 1;
+	return sn_top(NULL);
+}
+#else
 static FlMovie *movie_load(const unsigned char *data, size_t n) {
 	FlMovie *m;
 	FlRd r;
@@ -1807,21 +1816,12 @@ static FlMovie *movie_load(const unsigned char *data, size_t n) {
 	rd_rect(&r, &m->fx, &m->fy, &m->fw, &m->fh);
 	m->rate = (float)(rd_u16(&r) / 256.0);
 	movie_set_frames(m, rd_u16(&r));
-#ifdef FL_SNAP_C
-	{
-		FlMovie *s;
-		sn_in = (const unsigned char *)fl_snap, sn_rd = 1, sn_stream = body;
-		s = sn_movie(NULL, NULL);
-		s->stream = body;
-		free(m);
-		return s;
-	}
-#endif
 	while (movie_read_tag(m, &r)) {
 	}
-	if (sn_out) sn_movie(m, NULL), fclose(sn_out), sn_out = NULL;
+	if (sn_out) sn_top(m), fclose(sn_out), sn_out = NULL;
 	return m;
 }
+#endif
 
 static void movie_free(FlMovie *m) {
 	if (!m) return;
