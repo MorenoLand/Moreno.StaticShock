@@ -3545,9 +3545,87 @@ static int av_one(AvFrame *F, const unsigned char *code, int len, int ip, int de
 	return ip;
 }
 
-static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
-	int ip = 0;
+typedef struct {
+	unsigned long long h;
+	int n;
+	void (*fn)(AvFrame *, const unsigned char *, int, int);
+} AvLiftEnt;
+unsigned long long av_lift_hits, av_lift_miss;
+static void av_run_at(AvFrame *F, const unsigned char *code, int len, int depth, int ip) {
 	while (ip >= -F->lead && ip < len && (av_ops++, F->steps++ < 50000000) && !F->done && !F->p->throwing) ip = av_one(F, code, len, ip, depth);
+}
+#define AV_LIFTFN static __attribute__((optimize("O0"))) void
+#define AV_STEP() if (!(av_ops++, F->steps++ < 50000000) || F->done || p->throwing) return
+static void av_jump(AvFrame *F, const unsigned char *code, int len, int depth, int ip);
+#define AV_AT(o) av_jump(F, code, len, depth, o)
+static int av_lstep(AvFrame *F, const unsigned char *code, int len, int depth, int o, int n) {
+	int r;
+	if (!(av_ops++, F->steps++ < 50000000) || F->done || F->p->throwing) return 1;
+	r = av_one(F, code, len, o, depth);
+	if (r == n) return 0;
+	av_run_at(F, code, len, depth, r);
+	return 1;
+}
+static int av_lrun(AvFrame *F, const unsigned char *code, int len, int depth, int ip, int end) {
+	while (ip < end) {
+		if (!(av_ops++, F->steps++ < 50000000) || F->done || F->p->throwing) return 1;
+		ip = av_one(F, code, len, ip, depth);
+	}
+	if (ip == end) return 0;
+	av_run_at(F, code, len, depth, ip);
+	return 1;
+}
+#define AV_R(o, n) if (av_lrun(F, code, len, depth, o, n)) return;
+#ifdef FL_LIFTED_C
+#include FL_LIFTED_C
+#else
+static const AvLiftEnt av_lift_tab[1];
+static const int av_lift_n = 0;
+#endif
+
+/* the bytes of a script block: up to its end action, or the whole range */
+static int av_block_end(const unsigned char *code, int len) {
+	int ip = 0;
+	while (ip < len) {
+		int op = code[ip++];
+		if (!op) return ip;
+		if (op & 0x80) {
+			if (ip + 2 > len) return len;
+			ip += 2 + rd16(code + ip);
+			if (ip > len) return len;
+		}
+	}
+	return len < ip ? len : ip;
+}
+
+static void (*av_lift_find(const unsigned char *code, int len))(AvFrame *, const unsigned char *, int, int) {
+	int end = av_block_end(code, len), lo = 0, hi = av_lift_n - 1;
+	unsigned long long h = 0xcbf29ce484222325ULL;
+	for (int i = 0; i < end; i++) h = (h ^ code[i]) * 0x100000001b3ULL;
+	while (lo <= hi) {
+		int mid = (lo + hi) / 2;
+		const AvLiftEnt *e = &av_lift_tab[mid];
+		if (e->h == h && e->n == end) return e->fn;
+		if (e->h < h || (e->h == h && e->n < end)) lo = mid + 1;
+		else hi = mid - 1;
+	}
+	return NULL;
+}
+
+static void av_jump(AvFrame *F, const unsigned char *code, int len, int depth, int ip) {
+	void (*fn)(AvFrame *, const unsigned char *, int, int) = ip >= -F->lead && ip < len && av_lift_n ? av_lift_find(code + ip, len - ip) : NULL;
+	if (fn) {
+		int lead = F->lead;
+		F->lead += ip, av_lift_hits++;
+		fn(F, code + ip, len - ip, depth);
+		F->lead = lead;
+	} else av_run_at(F, code, len, depth, ip);
+}
+
+static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
+	void (*fn)(AvFrame *, const unsigned char *, int, int) = av_lift_n ? av_lift_find(code, len) : NULL;
+	if (fn) av_lift_hits++, fn(F, code, len, depth);
+	else av_lift_miss++, av_run_at(F, code, len, depth, 0);
 }
 
 #undef st

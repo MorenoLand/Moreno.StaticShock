@@ -60,6 +60,15 @@ def flash(argv):
     run(exe, *argv)
 
 
+def native(swf, title):
+    cc = os.environ.get("SS_CC") or shutil.which("gcc") or sys.exit("gcc not found; set SS_CC")
+    swf = Path(swf).resolve()
+    out, bld = ROOT / "bin", ROOT / "build"
+    out.mkdir(exist_ok=True), bld.mkdir(exist_ok=True)
+    run(sys.executable, ROOT / "pipeline" / "avm1_lift.py", swf, "--out", bld / (swf.stem + "_lifted.c"), "--embed", bld / (swf.stem + "_swf.h"))
+    run(cc, "-w", "-O1", "-mwindows", "-I" + str(bld), '-DFL_LIFTED_C="%s_lifted.c"' % swf.stem, '-DFL_EMBED_SWF="%s_swf.h"' % swf.stem, '-DFL_TITLE="%s"' % (title or swf.stem), ROOT / "runtime" / "flash" / "player.c", "-o", out / (swf.stem + ".exe"), "-lwinmm", "-lgdi32", "-luser32")
+
+
 def verify():
     import py_compile
     for path in sorted((ROOT / "pipeline").glob("*.py")):
@@ -179,7 +188,10 @@ def main():
     sub.add_parser("swf", help="export a SWF with FFDec and register its functions")
     fl = sub.add_parser("flash", help="build the headless Flash player and run a SWF: flash movie.swf [frames]")
     fl.add_argument("args", nargs=argparse.REMAINDER)
-    wb = sub.add_parser("workbench", help="serve the local function workbench (x86 and Flash)")
+    nt = sub.add_parser("native", help="recompile a SWF's scripts to C and build a standalone player exe in bin/: native movie.swf [--title T]")
+    nt.add_argument("swf")
+    nt.add_argument("--title")
+    wb =sub.add_parser("workbench", help="serve the local function workbench (x86 and Flash)")
     wb.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("build", help="compile and link the host")
     sub.add_parser("all", help="functions + api + lift + build")
@@ -229,6 +241,8 @@ def main():
         run(sys.executable, ROOT / "pipeline" / "workbench.py", *args.args)
     elif args.cmd == "flash":
         flash(args.args)
+    elif args.cmd == "native":
+        native(args.swf, args.title)
     elif args.cmd == "swf":
         run(sys.executable, ROOT / "pipeline" / "swf_ingest.py")
     elif args.cmd == "build":

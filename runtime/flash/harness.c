@@ -124,6 +124,7 @@ int main(int argc, char **argv) {
 	if (getenv("FLASH_OBJ")) obj_dump(p->root, getenv("FLASH_OBJ"));
 	for (int i = 1, n = 0, v = 0, d = 0, b = 0, a = 0; i < argc; i++) if (!strcmp(argv[i], "--info")) clip_stats(p->root, &n, &v, &d, &b, &a), fprintf(stderr, "clips=%d visible=%d drawn=%d bitmaps=%d alpha0=%d\n", n, v, d, b, a);
 	for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--png")) png_write(argv[i + 1], cv.w, cv.h, cv.px);
+	if (getenv("FLASH_LIFTSTAT")) fprintf(stderr, "lift hits=%llu interpreted=%llu\n", av_lift_hits, av_lift_miss);
 	flash_player_free(p);
 	return 0;
 }
