@@ -2989,7 +2989,7 @@ static int av_one(AvFrame *F, const unsigned char *code, int len, int ip, int de
 			av_drop(&a);
 			break;
 		case 0x34: /* GetTime */
-			st_push(&st, av_num((double)p->now));
+			st_push(&st, av_num((double)p->now + (av_epoch > 0 ? (double)(av_ops / 20000) : 0)));
 			break;
 		case 0x60:
 		case 0x61:
