@@ -2,6 +2,7 @@
 """Lift the AVM1 scripts of a SWF to C: one function per script block, keyed by a hash of the block's bytes, linked into runtime/flash/avm1.c with -DFL_LIFTED_C."""
 import argparse
 import lzma
+import re
 import struct
 import sys
 import zlib
@@ -390,6 +391,21 @@ class Lifter:
         self.funcs.append(key)
 
 
+SHRINK = [(re.compile(p), r) for p, r in (
+    (r'st_push\(&st, av_str\((\d+) < npool \? pool\[\d+\] : ""\)\);', r"lf_pool(F, \1);"),
+    (r'st_push\(&st, av_str\(("(?:\\.|[^"\\])*")\)\);', r"lf_str(F, \1);"),
+    (r"st_push\(&st, av_num\(((?:\(double\))?-?(?:\d+|0x[0-9a-f.]+p[+-]\d+))\)\);", r"lf_num(F, \1);"),
+    (r"st_push\(&st, av_copy\(regs\[(\d+)\]\)\);", r"lf_reg(F, \1);"),
+    (r"\{ AvVal a_ = st_pop\(&st\); int c_ = av_tobool\(p, a_\); av_drop\(&a_\); if \(c_\) (.*) \}$", r"if (lf_cond(F)) \1"),
+    (r"\{ AvVal a_ = st_pop\(&st\); av_drop\(&a_\); \}", r"lf_drop(F);"))]
+
+
+def shrink(line):
+    for p, r in SHRINK:
+        line = p.sub(r, line)
+    return line
+
+
 def emit(lf, out):
     keys = sorted(lf.blocks)
     names = {k: "lifted_%016x_%d" % k for k in keys}
@@ -398,7 +414,7 @@ def emit(lf, out):
         for k in keys:
             f.write("AV_LIFTFN %s(AvFrame *F, const unsigned char *code, int len, int depth) {\n\tFlPlayer *p = F->p;\n" % names[k])
             for l in lf.blocks[k]:
-                f.write("\t%s\n" % l)
+                f.write("\t%s\n" % shrink(l))
             f.write("}\n")
         f.write("static const AvLiftEnt av_lift_tab[] = {\n")
         for k in keys:

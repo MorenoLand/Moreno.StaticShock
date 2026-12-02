@@ -190,10 +190,10 @@ listed, never stubbed.
 ## Flash to native
 
 ```
-python static_shock.py native movie.swf --title "Title"
+python static_shock.py native movie.swf --title "Title" --dir out
 ```
 
-Output: `bin/<movie>.exe`, with no SWF inside and no external player. Needs gcc (MinGW-w64; set `SS_CC` if it is not on PATH).
+Output: `bin/<movie>.exe` under `--dir` (default: the movie's folder, never the toolkit), with no SWF inside and no external player. Needs gcc (MinGW-w64; set `SS_CC` if it is not on PATH).
 
 Steps run by `native`: `pipeline/avm1_lift.py` lifts ActionScript to C; the harness (`runtime/flash/harness.c`, silent) dumps the parsed movie (`FLASH_SNAP`, format in `runtime/flash/snap.c`); `pipeline/rip_res.py` turns the dump into a header; `runtime/flash/player.c` is built with `-DFL_LIFTED_C` and `-DFL_SNAP_C`. `-DSND_NULL` builds a muted exe.
 
@@ -205,7 +205,7 @@ Verified at commit 1e2690e: snapshot build and parsed build give the same frame 
 
 Next, in order:
 
-1. Verify and commit the zlib-compressed snapshot (22.4 MB to about 5.5 MB; `rip_res.py` and the `FL_SNAP_C` branch of `movie_load`). It is not in 1e2690e and its hash and exe are unverified.
+1. Done: the snapshot is embedded zlib-compressed and lifted statements call shared helpers; the exe is 15.0 MB with an unchanged frame hash.
 2. Split the lifted C into several translation units, compile them and the snapshot in parallel, and reuse objects when the movie is unchanged. One `gcc` run currently takes about 3 minutes, one core and over 3 GB.
 3. Reduce `.text` (about 25 MB of lifted code at `-O1`).
 4. Check gameplay (HUD, frame rate) on the shipped exe with sound.

@@ -60,11 +60,12 @@ def flash(argv):
     run(exe, *argv)
 
 
-def native(swf, title):
+def native(swf, title, dest):
     cc = os.environ.get("SS_CC") or shutil.which("gcc") or sys.exit("gcc not found; set SS_CC")
     swf = Path(swf).resolve()
-    out, bld = ROOT / "bin", ROOT / "build"
-    out.mkdir(exist_ok=True), bld.mkdir(exist_ok=True)
+    base = Path(dest).resolve() if dest else swf.parent
+    out, bld = base / "bin", base / "build"
+    out.mkdir(parents=True, exist_ok=True), bld.mkdir(parents=True, exist_ok=True)
     run(sys.executable, ROOT / "pipeline" / "avm1_lift.py", swf, "--out", bld / (swf.stem + "_lifted.c"))
     dump, rip = bld / (swf.stem + "_rip.exe"), bld / (swf.stem + "_snap.bin")
     run(cc, "-w", "-O1", "-DSND_NULL", ROOT / "runtime" / "flash" / "harness.c", "-o", dump, "-lwinmm", "-lgdi32", "-luser32")
@@ -192,9 +193,10 @@ def main():
     sub.add_parser("swf", help="export a SWF with FFDec and register its functions")
     fl = sub.add_parser("flash", help="build the headless Flash player and run a SWF: flash movie.swf [frames]")
     fl.add_argument("args", nargs=argparse.REMAINDER)
-    nt = sub.add_parser("native", help="recompile a SWF's scripts to C and build a standalone player exe in bin/: native movie.swf [--title T]")
+    nt = sub.add_parser("native", help="recompile a SWF's scripts to C and build a standalone player exe: native movie.swf [--title T] [--dir D]")
     nt.add_argument("swf")
     nt.add_argument("--title")
+    nt.add_argument("--dir", help="folder that receives build/ and bin/ (default: the movie's folder)")
     wb =sub.add_parser("workbench", help="serve the local function workbench (x86 and Flash)")
     wb.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("build", help="compile and link the host")
@@ -246,7 +248,7 @@ def main():
     elif args.cmd == "flash":
         flash(args.args)
     elif args.cmd == "native":
-        native(args.swf, args.title)
+        native(args.swf, args.title, args.dir)
     elif args.cmd == "swf":
         run(sys.executable, ROOT / "pipeline" / "swf_ingest.py")
     elif args.cmd == "build":

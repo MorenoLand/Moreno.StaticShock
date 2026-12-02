@@ -3596,7 +3596,14 @@ static void av_run_at(AvFrame *F, const unsigned char *code, int len, int depth,
 	while (ip >= -F->lead && ip < len && (av_ops++, F->steps++ < 50000000) && !F->done && !F->p->throwing) ip = av_one(F, code, len, ip, depth);
 }
 #define AV_LIFTFN static __attribute__((optimize("O0"))) void
-#define AV_STEP() if (!(av_ops++, F->steps++ < 50000000) || F->done || p->throwing) return
+static __attribute__((noinline)) int lf_halt(AvFrame *F) { return !(av_ops++, F->steps++ < 50000000) || F->done || F->p->throwing; }
+static __attribute__((noinline)) void lf_str(AvFrame *F, const char *s) { st_push(&st, av_str(s)); }
+static __attribute__((noinline)) void lf_pool(AvFrame *F, int k) { st_push(&st, av_str(k < npool ? pool[k] : "")); }
+static __attribute__((noinline)) void lf_num(AvFrame *F, double v) { st_push(&st, av_num(v)); }
+static __attribute__((noinline)) void lf_reg(AvFrame *F, int k) { st_push(&st, av_copy(regs[k])); }
+static __attribute__((noinline)) void lf_drop(AvFrame *F) { AvVal a = st_pop(&st); av_drop(&a); }
+static __attribute__((noinline)) int lf_cond(AvFrame *F) { AvVal a = st_pop(&st); int c = av_tobool(F->p, a); av_drop(&a); return c; }
+#define AV_STEP() if (lf_halt(F)) return
 static void av_jump(AvFrame *F, const unsigned char *code, int len, int depth, int ip);
 #define AV_AT(o) av_jump(F, code, len, depth, o)
 static int av_lstep(AvFrame *F, const unsigned char *code, int len, int depth, int o, int n) {
