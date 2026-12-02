@@ -3706,6 +3706,7 @@ static void av_run_code_block(FlPlayer *p, FlClip *t, const FlCode *c) {
 /* the names of an object's members, newest last so the script's loop sees the newest first */
 static AvVal av_enum_names(FlPlayer *p, AvVal obj, AvStack *out) {
 	AvObj *o = obj.o;
+	int base = out->n;
 	(void)p;
 	for (AvObj *q = o; q; q = q->proto)
 		for (int i = 0; i < q->np; i++) {
@@ -3714,7 +3715,7 @@ static AvVal av_enum_names(FlPlayer *p, AvVal obj, AvStack *out) {
 			if (!strcmp(nm, "length") && q->kind == AVK_ARRAY) continue;
 			if (!strcmp(nm, "__constructor__") || !strcmp(nm, "constructor") || !strcmp(nm, "prototype")) continue;
 			if (q->p[i].v.t == AV_OBJ && q->p[i].v.o->kind == AVK_FUNC && q != o) continue;
-			for (int k = 0; k < out->n && !seen; k++) seen = out->v[k].t == AV_STR && !_stricmp(out->v[k].s, nm);
+			for (int k = base; k < out->n && !seen; k++) seen = out->v[k].t == AV_STR && !_stricmp(out->v[k].s, nm);
 			if (!seen) st_push(out, av_str(nm));
 		}
 	if (o->kind == AVK_CLIP && o->clip && !o->clip->inst)
