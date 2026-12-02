@@ -2691,10 +2691,10 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth);
 static AvVal av_enum_names(FlPlayer *p, AvVal obj, AvStack *out);
 static void av_run_code_block(FlPlayer *p, FlClip *t, const FlCode *c);
 
-static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
+#define AV_END 0x7FFFFFFF
+static int av_one(AvFrame *F, const unsigned char *code, int len, int ip, int depth) {
 	FlPlayer *p = F->p;
-	int ip = 0;
-	while (ip >= -F->lead && ip < len && (av_ops++, F->steps++ < 50000000) && !F->done && !p->throwing) {
+	{
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
@@ -2709,13 +2709,13 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			}
 			if (!(st.n && st.v[st.n - 1].t == AV_STR)) fputc('\n', stderr);
 		}
-		if (!op) break;
+		if (!op) return AV_END;
 		if (op & 0x80) {
-			if (ip + 2 > len) break;
+			if (ip + 2 > len) return AV_END;
 			dl = rd16(code + ip);
 			d = code + ip + 2;
 			ip += 2 + dl;
-			if (ip > len) break;
+			if (ip > len) return AV_END;
 		}
 		switch (op) {
 		/* the timeline */
@@ -3542,6 +3542,12 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			break;
 		}
 	}
+	return ip;
+}
+
+static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
+	int ip = 0;
+	while (ip >= -F->lead && ip < len && (av_ops++, F->steps++ < 50000000) && !F->done && !F->p->throwing) ip = av_one(F, code, len, ip, depth);
 }
 
 #undef st
