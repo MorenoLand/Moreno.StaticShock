@@ -272,6 +272,37 @@ typedef struct {
 	unsigned *px;
 } FlImg;
 
+static FILE *fl_rip_out;
+
+static unsigned long long fl_hash(unsigned long long h, const unsigned char *p, size_t n) {
+	for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ULL;
+	return h;
+}
+
+#ifdef FL_RIPPED_C
+#include FL_RIPPED_C
+static FlImg *fl_rip_get(unsigned long long h) {
+	for (int i = 0; i < fl_nrip; i++)
+		if (fl_rip[i].h == h) {
+			FlImg *img = (FlImg *)malloc(sizeof *img);
+			img->w = fl_rip[i].w, img->h = fl_rip[i].ht;
+			img->px = (unsigned *)malloc((size_t)img->w * img->h * 4);
+			memcpy(img->px, fl_rip[i].px, (size_t)img->w * img->h * 4);
+			return img;
+		}
+	return NULL;
+}
+#else
+static FlImg *fl_rip_get(unsigned long long h) {
+	return NULL;
+}
+#endif
+
+static FlImg *fl_rip_put(unsigned long long h, FlImg *img) {
+	if (fl_rip_out && img) fwrite(&h, 8, 1, fl_rip_out), fwrite(&img->w, 4, 1, fl_rip_out), fwrite(&img->h, 4, 1, fl_rip_out), fwrite(img->px, 4, (size_t)img->w * img->h, fl_rip_out);
+	return img;
+}
+
 static void img_free(FlImg *g) {
 	if (g) free(g->px);
 	free(g);
@@ -1202,6 +1233,8 @@ static FlImg *jpeg_decode(const unsigned char *tables, size_t tlen, const unsign
 	size_t len = 2;
 	GuiImage *g;
 	FlImg *img = NULL;
+	unsigned long long key = fl_hash(fl_hash(14695981039346656037ULL, tables, tables ? tlen : 0), d, n);
+	if ((img = fl_rip_get(key))) return free(buf), img;
 	buf[0] = 0xFF;
 	buf[1] = 0xD8;
 	for (size_t q = 0; tables && q + 1 < n; q++) if (d[q] == 0xFF && d[q + 1] == 0xDB) tables = NULL;
@@ -1221,7 +1254,7 @@ static FlImg *jpeg_decode(const unsigned char *tables, size_t tlen, const unsign
 		for (int k = 0; k < img->w * img->h; k++) img->px[k] |= 0xFF000000u;
 		free(g);
 	}
-	return img;
+	return fl_rip_put(key, img);
 }
 
 static void movie_add_bitmap(FlMovie *m, int id, FlImg *img) {
@@ -1384,7 +1417,10 @@ static void rd_lossless(FlMovie *m, FlRd *r, size_t end, int alpha) {
 	unsigned char *raw;
 	FlImg *img;
 	if (format == 3) ncolors = (int)rd_u8(r) + 1;
+	unsigned long long key;
 	if (w <= 0 || h <= 0 || r->pos >= end) return;
+	key = fl_hash(14695981039346656037ULL ^ ((unsigned long long)format << 40 | (unsigned long long)alpha << 32 | (unsigned long long)w << 16 | (unsigned long long)h), r->p + r->pos, end - r->pos);
+	if ((img = fl_rip_get(key))) return movie_add_bitmap(m, id, img);
 	pitch = format == 3 ? ((size_t)w + 3) & ~(size_t)3 : format == 4 ? ((size_t)w * 2 + 3) & ~(size_t)3 : (size_t)w * 4;
 	want = (size_t)ncolors * (alpha ? 4 : 3) + pitch * h;
 	raw = (unsigned char *)calloc(want ? want : 1, 1);
@@ -1421,7 +1457,7 @@ static void rd_lossless(FlMovie *m, FlRd *r, size_t end, int alpha) {
 			img->px[(size_t)y * w + x] = a << 24 | cr << 16 | cg << 8 | cb;
 		}
 	free(raw);
-	movie_add_bitmap(m, id, img);
+	movie_add_bitmap(m, id, fl_rip_put(key, img));
 }
 
 static int movie_read_tag(FlMovie *m, FlRd *r) {
@@ -2551,6 +2587,77 @@ static void fl_shape(FlCtx *x, FlShape *s) {
 	for (int i = 0; i < s->ngroups; i++) fl_group(x, &s->groups[i]);
 }
 
+static int fl_aa;
+
+static void fl_glyph(FlCtx *x, FlShape *s) {
+	float lx = 1e30f, ly = 1e30f, hx = -1e30f, hy = -1e30f, px[4], py[4];
+	int X0 = 1 << 30, Y0 = 1 << 30, X1 = -(1 << 30), Y1 = -(1 << 30), w, h;
+	GuiRect cb;
+	Canvas tc;
+	FlCtx t;
+	unsigned *acc;
+	if (!fl_aa || x->maskOut || x->cv->mod) return fl_shape(x, s);
+	for (int i = 0; i < s->ngroups; i++)
+		for (int j = 0; j < s->groups[i].npaths; j++) {
+			FlPath *q = &s->groups[i].paths[j];
+			if (q->sx < lx) lx = q->sx;
+			if (q->sx > hx) hx = q->sx;
+			if (q->sy < ly) ly = q->sy;
+			if (q->sy > hy) hy = q->sy;
+			for (int k = 0; k < q->ne; k++) {
+				float xs[3] = {q->e[k].ax, q->e[k].cx, q->e[k].ax}, ys[3] = {q->e[k].ay, q->e[k].cy, q->e[k].ay};
+				for (int m = 0; m < 3; m++) {
+					if (xs[m] < lx) lx = xs[m];
+					if (xs[m] > hx) hx = xs[m];
+					if (ys[m] < ly) ly = ys[m];
+					if (ys[m] > hy) hy = ys[m];
+				}
+			}
+		}
+	if (lx > hx) return;
+	fm_apply(&x->m, lx, ly, &px[0], &py[0]), fm_apply(&x->m, hx, ly, &px[1], &py[1]), fm_apply(&x->m, hx, hy, &px[2], &py[2]), fm_apply(&x->m, lx, hy, &px[3], &py[3]);
+	for (int k = 0; k < 4; k++) {
+		int fx0 = (int)floorf(px[k]) - 1, fy0 = (int)floorf(py[k]) - 1, fx1 = (int)ceilf(px[k]) + 1, fy1 = (int)ceilf(py[k]) + 1;
+		if (fx0 < X0) X0 = fx0;
+		if (fy0 < Y0) Y0 = fy0;
+		if (fx1 > X1) X1 = fx1;
+		if (fy1 > Y1) Y1 = fy1;
+	}
+	cb = cv_bounds(x->cv);
+	if (X0 < cb.x0) X0 = cb.x0;
+	if (Y0 < cb.y0) Y0 = cb.y0;
+	if (X1 > cb.x1) X1 = cb.x1;
+	if (Y1 > cb.y1) Y1 = cb.y1;
+	w = X1 - X0, h = Y1 - Y0;
+	if (w <= 0 || h <= 0) return;
+	if ((long long)w * h > 40000) return fl_shape(x, s);
+	memset(&tc, 0, sizeof tc);
+	tc.w = w * 4, tc.h = h * 4;
+	tc.px = (unsigned *)calloc((size_t)tc.w * tc.h, 4);
+	tc.clip = rect_make(0, 0, tc.w, tc.h);
+	t = *x;
+	t.cv = &tc, t.mask = NULL, t.maskOut = NULL;
+	t.m.a *= 4, t.m.b *= 4, t.m.c *= 4, t.m.d *= 4;
+	t.m.tx = (x->m.tx - X0) * 4, t.m.ty = (x->m.ty - Y0) * 4;
+	fl_shape(&t, s);
+	acc = tc.px;
+	for (int j = 0; j < h; j++)
+		for (int i = 0; i < w; i++) {
+			unsigned sa = 0, sr = 0, sg = 0, sb = 0, o;
+			size_t di = (size_t)(Y0 + j) * x->cv->w + X0 + i;
+			if (x->mask && !x->mask[di]) continue;
+			for (int v = 0; v < 4; v++)
+				for (int u = 0; u < 4; u++) {
+					unsigned c = acc[(size_t)(j * 4 + v) * tc.w + i * 4 + u];
+					sa += c >> 24, sr += c >> 16 & 255, sg += c >> 8 & 255, sb += c & 255;
+				}
+			if (!sa) continue;
+			o = (sa / 16) << 24 | (sr / 16) << 16 | (sg / 16) << 8 | sb / 16;
+			x->cv->px[di] = blend(x->cv->px[di], o);
+		}
+	free(tc.px);
+}
+
 static void clip_render(FlClip *c, FlCtx x);
 
 /* the active record of a button: down while pressed, over under the mouse,
@@ -2711,7 +2818,7 @@ static void inst_draw(FlInst *i, FlCtx x) {
 				fm_translate(&gm, penx, peny);
 				fm_scale(&gm, scale);
 				fm_concat(&gx.m, &gm);
-				fl_shape(&gx, font->glyphs[gi]);
+				fl_glyph(&gx, font->glyphs[gi]);
 				penx = (float)(rec->advance[k] + (double)penx);
 			}
 		}
