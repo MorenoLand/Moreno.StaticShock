@@ -112,7 +112,22 @@ typedef struct {
 static unsigned fx_pixel(const FlCx *t, FlRgba c) {
 	double v[4] = {c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0};
 	unsigned o[4];
+	static FlCx hot, seen;
+	static unsigned char lut[4][256];
+	static int built, uses;
 	if (t->ident) return (unsigned)c.a << 24 | (c.r * c.a / 255u) << 16 | (c.g * c.a / 255u) << 8 | c.b * c.a / 255u;
+	if (built && !memcmp(hot.mul, t->mul, sizeof hot.mul) && !memcmp(hot.add, t->add, sizeof hot.add)) {
+		o[0] = lut[0][c.r], o[1] = lut[1][c.g], o[2] = lut[2][c.b], o[3] = lut[3][c.a];
+		return o[3] << 24 | (o[0] * o[3] / 255) << 16 | (o[1] * o[3] / 255) << 8 | o[2] * o[3] / 255;
+	}
+	if (memcmp(seen.mul, t->mul, sizeof seen.mul) || memcmp(seen.add, t->add, sizeof seen.add)) seen = *t, uses = 0;
+	if (++uses > 256) {
+		hot = *t, built = 1;
+		for (int i = 0; i < 4; i++) for (int q = 0; q < 256; q++) {
+			double x = (q / 255.0) * t->mul[i] + t->add[i];
+			lut[i][q] = (unsigned char)(x <= 0 ? 0 : x >= 1 ? 255 : (unsigned)(x * 255 + 0.5));
+		}
+	}
 	for (int i = 0; i < 4; i++) {
 		double x = v[i] * t->mul[i] + t->add[i];
 		o[i] = x <= 0 ? 0 : x >= 1 ? 255 : (unsigned)(x * 255 + 0.5);
@@ -2318,7 +2333,7 @@ static void fl_put(FlCtx *x, int px, int py, unsigned p) {
 static unsigned fl_sample(const FlImg *tex, double u, double v, int tflags) {
 	int repeat = tflags & 2;
 	if (!(tflags & 1)) {
-		int iu = (int)floor(u), iv = (int)floor(v);
+		int iu = (int)u - (u < (int)u), iv = (int)v - (v < (int)v);
 		if (repeat) {
 			iu %= tex->w, iv %= tex->h;
 			if (iu < 0) iu += tex->w;
@@ -2330,7 +2345,7 @@ static unsigned fl_sample(const FlImg *tex, double u, double v, int tflags) {
 		return tex->px[iv * tex->w + iu];
 	} else {
 		double fu = u - 0.5, fv = v - 0.5, fx, fy, wsum = 0, a = 0, r = 0, g = 0, b = 0;
-		int x0 = (int)floor(fu), y0 = (int)floor(fv);
+		int x0 = (int)fu - (fu < (int)fu), y0 = (int)fv - (fv < (int)fv);
 		fx = fu - x0, fy = fv - y0;
 		if (fx == 0 && fy == 0) {
 			int xi = x0, yi = y0;
@@ -2345,6 +2360,19 @@ static unsigned fl_sample(const FlImg *tex, double u, double v, int tflags) {
 			}
 			p = tex->px[yi * tex->w + xi];
 			return p >> 24 ? p : 0;
+		}
+		if (x0 >= 0 && y0 >= 0 && x0 + 1 < tex->w && y0 + 1 < tex->h) {
+			const unsigned *q = tex->px + (size_t)y0 * tex->w + x0;
+			unsigned pp[4] = {q[0], q[1], q[tex->w], q[tex->w + 1]};
+			for (int k = 0; k < 4; k++) {
+				double w = (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy), pa = (pp[k] >> 24) * w;
+				a += pa;
+				r += (pp[k] >> 16 & 255) * pa;
+				g += (pp[k] >> 8 & 255) * pa;
+				b += (pp[k] & 255) * pa;
+			}
+			if (a <= 0) return 0;
+			return (unsigned)(a + 0.5) << 24 | (unsigned)(r / a + 0.5) << 16 | (unsigned)(g / a + 0.5) << 8 | (unsigned)(b / a + 0.5);
 		}
 		for (int k = 0; k < 4; k++) {
 			int xi = x0 + (k & 1), yi = y0 + (k >> 1);
@@ -2406,7 +2434,11 @@ static void fl_triangle(FlCtx *x, int x0, int y0, int x1, int y1, int x2, int y2
 		if (s < b.x0) s = b.x0;
 		if (e > b.x1) e = b.x1;
 		if (!tex) {
-			for (int px = s; px < e; px++) fl_put(x, px, y, flat);
+			if (!x->mask && !x->maskOut && !x->cv->mod) {
+				unsigned *row = x->cv->px + (size_t)y * x->cv->w;
+				if (flat >> 24 == 255) for (int px = s; px < e; px++) row[px] = flat;
+				else for (int px = s; px < e; px++) row[px] = blend(row[px], flat);
+			} else for (int px = s; px < e; px++) fl_put(x, px, y, flat);
 			continue;
 		}
 		{
