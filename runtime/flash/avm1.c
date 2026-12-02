@@ -280,6 +280,7 @@ static AvObj *av_new(FlPlayer *p, int kind) {
 
 static int av_acc_any;
 static unsigned long long av_ops;
+static int av_cs;
 static AvProp *av_find(AvObj *o, const char *name) {
 	if (o->kind == AVK_ARRAY && name[0] >= '0' && name[0] <= '9') {
 		int idx = atoi(name);
@@ -287,7 +288,7 @@ static AvProp *av_find(AvObj *o, const char *name) {
 		if (o->np > 64 && idx + 1 >= o->np && !strcmp(o->p[o->np - 1].name, "length") == 0 && atoi(o->p[o->np - 1].name) == idx - 1) return NULL;
 	}
 	for (int i = 0; i < o->np; i++)
-		if (!_stricmp(o->p[i].name, name)) return &o->p[i];
+		if (!(av_cs ? strcmp(o->p[i].name, name) : _stricmp(o->p[i].name, name))) return &o->p[i];
 	return NULL;
 }
 
@@ -3655,6 +3656,7 @@ static void av_jump(AvFrame *F, const unsigned char *code, int len, int depth, i
 }
 
 static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
+	av_cs = av_version(F->p) >= 7;
 	void (*fn)(AvFrame *, const unsigned char *, int, int) = av_lift_n ? av_lift_find(code, len) : NULL;
 	if (fn) av_lift_hits++, fn(F, code, len, depth);
 	else av_lift_miss++, av_run_at(F, code, len, depth, 0);

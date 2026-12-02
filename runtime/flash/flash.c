@@ -2251,7 +2251,13 @@ static void clip_goto(FlClip *c, int frame) {
 	if (frame != c->cur) {
 		int was = c->playing, target = frame - 1;
 		c->playing = 1;
-		while (c->cur < target && c->playing) clip_advance(c, 0, 0);
+		while (c->cur < target) {
+			int before = c->cur;
+			c->playing = 1;
+			clip_advance(c, 0, 0);
+			if (c->cur <= before) break;
+		}
+		c->playing = 1;
 		clip_advance(c, 1, 0);
 		c->playing = was;
 		c->cur = frame;
