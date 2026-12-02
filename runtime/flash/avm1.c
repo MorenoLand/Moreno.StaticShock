@@ -268,7 +268,9 @@ static int av_toint(FlPlayer *p, AvVal v) {
 
 /* Objects. */
 
+static int av_nalloc;
 static AvObj *av_new(FlPlayer *p, int kind) {
+	av_nalloc++;
 	AvObj *o = (AvObj *)calloc(1, sizeof *o);
 	o->kind = kind;
 	o->next = p->objs;

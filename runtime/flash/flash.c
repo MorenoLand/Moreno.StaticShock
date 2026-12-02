@@ -3185,6 +3185,8 @@ static void flash_player_free(FlPlayer *p) {
 /* the movie moves on at its own frame rate, as Flash plays it (the client
    moves it a frame for every frame it draws); scripts run after each frame,
    streams keep their own time */
+#include "gc.c"
+
 static void flash_player_tick(FlPlayer *p, long long now, int playing) {
 	double rate = p->movie->rate > 0 ? p->movie->rate : 12, frame = 1000.0 / rate;
 	long long step = p->now ? now - p->now : 0;
@@ -3192,6 +3194,7 @@ static void flash_player_tick(FlPlayer *p, long long now, int playing) {
 	p->now = now;
 	av_sim_ms = (double)now;
 	if (!p->last) p->last = now;
+	if (av_nalloc > 200000 && av_nalloc > gc_live) av_gc(p), av_nalloc = 0;
 	flv_tick_all(p, step);
 	av_run_intervals(p);
 	av_poll_keys(p);
