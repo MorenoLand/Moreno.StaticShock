@@ -273,6 +273,8 @@ typedef struct {
 	int bitmapId;
 	FlMat bm; /* shape coordinates to the bitmap */
 	FlImg *grad;
+	FlImg *userImg; /* a BitmapData a script filled with */
+	int userTile;
 } FlFill;
 
 typedef struct {
@@ -1849,6 +1851,7 @@ struct FlClip {
 	int scripted;     /* a script moved, scaled, turned or coloured the clip: the timeline no longer does */
 	int fresh;        /* placed during this frame: it moves on from the next one */
 	FlShape *draw;    /* what scripts drew with the drawing API */
+	FlImg *bmp;       /* attachBitmap: a BitmapData shown at the clip origin */
 	int drawFill, drawLine;
 	float fillSx, fillSy;
 	FlClipAct *acts;  /* onClipEvent actions of the placing (owned by the tag) */
@@ -2210,6 +2213,7 @@ static void clip_goto(FlClip *c, int frame) {
 
 static int button_active(FlInst *b, int hitFirst);
 
+static void fl_draw_clip_to_image(FlClip *c, FlImg *im, FlMat m, FlMovie *movie);
 #include "avm1.c"
 #include "avm2.c"
 #include "avm2vm.c"
@@ -2367,11 +2371,11 @@ static void fl_strips(FlCtx *x, FlGroup *g) {
 			glyph.color = x->glyphColor;
 			f = &glyph;
 		}
-		if (f->bitmapId) {
-			tex = movie_bitmap(x->movie, f->bitmapId);
+		if (f->bitmapId || f->userImg) {
+			tex = f->userImg ? f->userImg : movie_bitmap(x->movie, f->bitmapId);
 			tm = f->bm;
 			/* 0x40 repeating and 0x41 clipped are smoothed; 0x42 and 0x43 are not; 0x40 and 0x42 repeat */
-			tflags = (f->type == 0x40 || f->type == 0x41 ? 1 : 0) | (f->type == 0x40 || f->type == 0x42 ? 2 : 0);
+			tflags = f->userImg ? 1 | (f->userTile ? 2 : 0) : (f->type == 0x40 || f->type == 0x41 ? 1 : 0) | (f->type == 0x40 || f->type == 0x42 ? 2 : 0);
 		} else {
 			tex = fill_gradient(f);
 			tm = f->gm;
@@ -2626,6 +2630,15 @@ static void clip_render(FlClip *c, FlCtx x) {
 	/* fonts and bitmaps are looked up in the timeline's movie and the ones it is in */
 	if (c->movie) x.movie = c->movie;
 	if (c->draw) fl_shape(&x, c->draw);
+	if (c->bmp) {
+		FlMat tm = fm_id(), inv = fm_inverse(&x.m);
+		int ax, ay, bx, by, cx, cy, dx, dy;
+		tm.a = tm.d = 0.05f, tm.ident = 0;
+		fm_concat(&tm, &inv);
+		fl_whole(&x.m, 0, 0, &ax, &ay), fl_whole(&x.m, c->bmp->w * 20.0f, 0, &bx, &by), fl_whole(&x.m, c->bmp->w * 20.0f, c->bmp->h * 20.0f, &cx, &cy), fl_whole(&x.m, 0, c->bmp->h * 20.0f, &dx, &dy);
+		fl_triangle(&x, ax, ay, bx, by, cx, cy, 0, c->bmp, &tm, 1);
+		fl_triangle(&x, ax, ay, cx, cy, dx, dy, 0, c->bmp, &tm, 1);
+	}
 	if (c->inst) inst_draw(c->inst, x);
 	else if (c->cur >= 0) {
 		for (int i = 0; i < c->nlist; i++) {
@@ -2648,6 +2661,21 @@ static void clip_render(FlClip *c, FlCtx x) {
 			} else clip_render(k, x);
 		}
 	}
+}
+
+static void fl_draw_clip_to_image(FlClip *c, FlImg *im, FlMat m, FlMovie *movie) {
+	Canvas cv;
+	FlCtx x;
+	FlMat keep = c->m, s = fm_id();
+	s.a = s.d = 0.05f, s.ident = 0;
+	memset(&cv, 0, sizeof cv);
+	cv.w = im->w, cv.h = im->h, cv.px = im->px, cv.clip.x1 = im->w, cv.clip.y1 = im->h;
+	memset(&x, 0, sizeof x);
+	x.cv = &cv, x.cx = fx_id(), x.movie = c->movie ? c->movie : movie, x.m = m;
+	fm_concat(&x.m, &s);
+	c->m = fm_id();
+	clip_render(c, x);
+	c->m = keep;
 }
 
 /* the button clip under a point of the screen, topmost first; m is what the

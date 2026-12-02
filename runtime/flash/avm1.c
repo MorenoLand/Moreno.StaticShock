@@ -24,6 +24,7 @@ enum {
 	AVK_XML, /* an XML document or node */
 	AVK_SOUND,
 	AVK_COLOR,
+	AVK_BITMAP, /* a BitmapData */
 	AVK_NATIVE, /* a built-in constructor named by a global: Object, Array, ... */
 	AVK_SUPER   /* the super of a method: calls go to the parent class on the same this */
 };
@@ -61,6 +62,8 @@ struct AvObj {
 	AvObj *proto;  /* __proto__ */
 	AvObj *parent; /* an XML node's parent */
 	FlClip *colorClip; /* a Color object's clip */
+	FlImg *bmp;        /* a BitmapData's pixels */
+	int bmpAlpha;
 	double date;      /* a Date: milliseconds since 1970 */
 	int sound;        /* a Sound: the voice it plays (sound.c) */
 	void *soundClip;  /* and the sound it was given (attachSound) */
@@ -114,6 +117,8 @@ struct FlPlayer {
 	int lastKeys[256], lastKey;
 };
 
+static FlImg *av_bmp_of(AvVal v);
+static FlMat av_matrix_of(FlPlayer *p, AvVal v);
 static const char **av_in_pool;
 static int av_in_npool, av_in_lead;
 static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int depth);
@@ -852,6 +857,11 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 		return av_undef();
 	}
 	o = obj.o;
+	if (o->kind == AVK_BITMAP && o->bmp) {
+		if (!_stricmp(name, "width")) return av_num(o->bmp->w);
+		if (!_stricmp(name, "height")) return av_num(o->bmp->h);
+		if (!_stricmp(name, "transparent")) return av_bool(o->bmpAlpha);
+	}
 	if (o->kind == AVK_CLIP) {
 		FlClip *c = o->clip, *k;
 		int idx;
@@ -1268,6 +1278,26 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 		}
 	} else if (!_stricmp(name, "attachVideo")) {
 		if (c->inst && c->inst->ch->type == FLC_VIDEO) c->inst->stream = a0.t == AV_OBJ && a0.o->kind == AVK_NETSTREAM ? a0.o : NULL;
+	} else if (!_stricmp(name, "attachBitmap") && n > 1 && av_bmp_of(a0)) {
+		char nm[48];
+		AvVal cargs[2], made;
+		snprintf(nm, sizeof nm, "__bitmap%d", av_toint(p, args[1]));
+		cargs[0] = av_str(gui_strdup(nm)), cargs[1] = args[1];
+		if (av_clip_method(p, c, "createEmptyMovieClip", cargs, 2, &made) && made.t == AV_OBJ && made.o->clip) made.o->clip->bmp = av_bmp_of(a0);
+		av_drop(&cargs[0]);
+	} else if (!_stricmp(name, "beginBitmapFill") && n > 0 && av_bmp_of(a0)) {
+		AvVal fa[2];
+		FlGroup *g;
+		FlFill *f;
+		FlMat mm = n > 1 ? av_matrix_of(p, args[1]) : fm_id(), s = fm_id();
+		fa[0] = av_num(0), fa[1] = av_num(100);
+		av_draw(p, c, "beginFill", fa, 2);
+		g = av_draw_group(c);
+		f = &g->fills[g->nfills - 1];
+		f->userImg = av_bmp_of(a0), f->userTile = n > 2 ? av_tobool(p, args[2]) : 1;
+		s.a = s.d = 0.05f, s.ident = 0;
+		f->bm = fm_inverse(&mm);
+		fm_concat(&f->bm, &s);
 	} else if (!_stricmp(name, "clear")) {
 		if (c->inst && c->inst->ch->type == FLC_VIDEO) c->inst->stream = NULL;
 		av_draw_clear(c);
@@ -1764,6 +1794,111 @@ static int av_date_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args, 
 }
 
 /* Color(clip): setRGB and setTransform set the clip's colour transform */
+
+static FlImg *av_bmp_of(AvVal v) { return v.t == AV_OBJ && v.o->kind == AVK_BITMAP ? v.o->bmp : NULL; }
+static AvVal av_bmp_new(FlPlayer *p, int w, int h, int alpha, unsigned fill) {
+	AvObj *o = av_new(p, AVK_BITMAP);
+	o->proto = p->objectProto;
+	o->bmp = (FlImg *)calloc(1, sizeof(FlImg));
+	o->bmp->w = w > 0 ? w : 1, o->bmp->h = h > 0 ? h : 1;
+	o->bmp->px = (unsigned *)malloc((size_t)o->bmp->w * o->bmp->h * 4);
+	o->bmpAlpha = alpha;
+	for (size_t i = 0; i < (size_t)o->bmp->w * o->bmp->h; i++) o->bmp->px[i] = alpha ? fill : fill | 0xFF000000u;
+	return av_obj(o);
+}
+static unsigned av_over(unsigned d, unsigned s) {
+	unsigned sa = s >> 24, da = d >> 24, oa, c[3];
+	if (sa == 255) return s;
+	if (!sa) return d;
+	oa = sa + da * (255 - sa) / 255;
+	for (int k = 0; k < 3; k++) {
+		unsigned sh = 16 - 8 * k, sv = s >> sh & 255, dv = d >> sh & 255;
+		c[k] = oa ? (sv * sa + dv * da * (255 - sa) / 255) / oa : 0;
+		if (c[k] > 255) c[k] = 255;
+	}
+	return oa << 24 | c[0] << 16 | c[1] << 8 | c[2];
+}
+static int av_member_int(FlPlayer *p, AvVal v, const char *k) {
+	AvVal m = av_get_member(p, v, k);
+	int r = av_toint(p, m);
+	av_drop(&m);
+	return r;
+}
+static double av_member_num(FlPlayer *p, AvVal v, const char *k, double def) {
+	AvVal m = av_get_member(p, v, k);
+	double r = m.t == AV_UNDEF ? def : av_tonum(p, m);
+	av_drop(&m);
+	return r;
+}
+static FlMat av_matrix_of(FlPlayer *p, AvVal v) {
+	FlMat m = fm_id();
+	if (v.t != AV_OBJ) return m;
+	m.a = (float)av_member_num(p, v, "a", 1), m.b = (float)av_member_num(p, v, "c", 0), m.c = (float)av_member_num(p, v, "b", 0), m.d = (float)av_member_num(p, v, "d", 1);
+	m.tx = (float)av_member_num(p, v, "tx", 0), m.ty = (float)av_member_num(p, v, "ty", 0);
+	m.ident = 0;
+	return m;
+}
+static void av_bmp_blit(FlImg *dst, FlImg *src, int sx, int sy, int sw, int sh, const FlMat *m, int blend) {
+	FlMat inv = fm_inverse(m);
+	double xs[4] = {sx, sx + sw, sx, sx + sw}, ys[4] = {sy, sy, sy + sh, sy + sh};
+	float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+	for (int k = 0; k < 4; k++) {
+		float X = m->a * (float)xs[k] + m->b * (float)ys[k] + m->tx, Y = m->c * (float)xs[k] + m->d * (float)ys[k] + m->ty;
+		if (X < x0) x0 = X;
+		if (X > x1) x1 = X;
+		if (Y < y0) y0 = Y;
+		if (Y > y1) y1 = Y;
+	}
+	for (int y = (int)floorf(y0) < 0 ? 0 : (int)floorf(y0); y < (int)ceilf(y1) && y < dst->h; y++)
+		for (int x = (int)floorf(x0) < 0 ? 0 : (int)floorf(x0); x < (int)ceilf(x1) && x < dst->w; x++) {
+			float u = inv.a * (x + 0.5f) + inv.b * (y + 0.5f) + inv.tx, v = inv.c * (x + 0.5f) + inv.d * (y + 0.5f) + inv.ty;
+			int iu = (int)floorf(u), iv = (int)floorf(v);
+			if (iu < sx || iv < sy || iu >= sx + sw || iv >= sy + sh || iu >= src->w || iv >= src->h || iu < 0 || iv < 0) continue;
+			dst->px[(size_t)y * dst->w + x] = blend ? av_over(dst->px[(size_t)y * dst->w + x], src->px[(size_t)iv * src->w + iu]) : src->px[(size_t)iv * src->w + iu];
+		}
+}
+static int av_bitmap_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args, int n, AvVal *ret) {
+	FlImg *im = o->bmp;
+	if (!im) return 1;
+	if (!_stricmp(name, "fillRect") && n > 1) {
+		int rx = av_member_int(p, args[0], "x"), ry = av_member_int(p, args[0], "y"), rw_ = av_member_int(p, args[0], "width"), rh_ = av_member_int(p, args[0], "height");
+		unsigned col = (unsigned)(long long)av_tonum(p, args[1]);
+		if (!o->bmpAlpha) col |= 0xFF000000u;
+		for (int y = ry < 0 ? 0 : ry; y < ry + rh_ && y < im->h; y++)
+			for (int x = rx < 0 ? 0 : rx; x < rx + rw_ && x < im->w; x++) im->px[(size_t)y * im->w + x] = col;
+	} else if ((!_stricmp(name, "setPixel") || !_stricmp(name, "setPixel32")) && n > 2) {
+		int x = av_toint(p, args[0]), y = av_toint(p, args[1]);
+		unsigned col = (unsigned)(long long)av_tonum(p, args[2]);
+		if (x >= 0 && y >= 0 && x < im->w && y < im->h) im->px[(size_t)y * im->w + x] = !_stricmp(name, "setPixel") || !o->bmpAlpha ? 0xFF000000u | (col & 0xFFFFFF) : col;
+	} else if ((!_stricmp(name, "getPixel") || !_stricmp(name, "getPixel32")) && n > 1) {
+		int x = av_toint(p, args[0]), y = av_toint(p, args[1]);
+		unsigned v = x >= 0 && y >= 0 && x < im->w && y < im->h ? im->px[(size_t)y * im->w + x] : 0;
+		*ret = av_num(!_stricmp(name, "getPixel") ? (double)(v & 0xFFFFFF) : (double)v);
+	} else if (!_stricmp(name, "copyPixels") && n > 2) {
+		FlImg *src = av_bmp_of(args[0]);
+		int sx = av_member_int(p, args[1], "x"), sy = av_member_int(p, args[1], "y"), sw = av_member_int(p, args[1], "width"), sh = av_member_int(p, args[1], "height"), dx = av_member_int(p, args[2], "x"), dy = av_member_int(p, args[2], "y");
+		if (src)
+			for (int y = 0; y < sh; y++)
+				for (int x = 0; x < sw; x++) {
+					int X = sx + x, Y = sy + y, DX = dx + x, DY = dy + y;
+					if (X < 0 || Y < 0 || X >= src->w || Y >= src->h || DX < 0 || DY < 0 || DX >= im->w || DY >= im->h) continue;
+					im->px[(size_t)DY * im->w + DX] = av_over(im->px[(size_t)DY * im->w + DX], src->px[(size_t)Y * src->w + X]);
+				}
+	} else if (!_stricmp(name, "draw") && n > 0) {
+		FlMat m = n > 1 ? av_matrix_of(p, args[1]) : fm_id();
+		FlImg *src = av_bmp_of(args[0]);
+		if (src) av_bmp_blit(im, src, 0, 0, src->w, src->h, &m, 1);
+		else if (args[0].t == AV_OBJ && args[0].o->kind == AVK_CLIP && args[0].o->clip) {
+			fl_draw_clip_to_image(args[0].o->clip, im, m, p->movie);
+		}
+	} else if (!_stricmp(name, "clone")) {
+		*ret = av_bmp_new(p, im->w, im->h, o->bmpAlpha, 0);
+		memcpy(ret->o->bmp->px, im->px, (size_t)im->w * im->h * 4);
+	} else if (!_stricmp(name, "dispose")) {
+		free(im->px), im->px = (unsigned *)calloc(1, 4), im->w = im->h = 1;
+	} else if (!_stricmp(name, "hitTest") || !_stricmp(name, "getColorBoundsRect")) *ret = av_bool(0);
+	return 1;
+}
 static int av_color_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args, int n, AvVal *ret) {
 	FlClip *c = o->colorClip;
 	if (!c) return 1;
@@ -1845,6 +1980,7 @@ static AvVal av_call_method(FlPlayer *p, AvVal obj, const char *name, AvVal *arg
 		if (o->kind == AVK_ARRAY && av_array_method(p, o, name, args, n, &ret, depth)) return ret;
 		if (o->kind == AVK_DATE && av_date_method(p, o, name, args, n, &ret)) return ret;
 		if (o->kind == AVK_COLOR && av_color_method(p, o, name, args, n, &ret)) return ret;
+		if (o->kind == AVK_BITMAP && av_bitmap_method(p, o, name, args, n, &ret)) return ret;
 		if (o->kind == AVK_SOUND && av_sound_method(p, o, name, args, n, &ret)) return ret;
 		if (o->kind == AVK_XML && av_xml_method(p, o, name, args, n, &ret)) return ret;
 		if (o->kind == AVK_NETCONN && !_stricmp(name, "connect")) return av_bool(1);
@@ -2062,6 +2198,7 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 			return av_obj(o);
 		}
 	}
+	if (!_stricmp(name, "BitmapData")) return av_bmp_new(p, n > 0 ? av_toint(p, args[0]) : 1, n > 1 ? av_toint(p, args[1]) : 1, n > 2 ? av_tobool(p, args[2]) : 1, n > 3 ? (unsigned)(long long)av_tonum(p, args[3]) : 0xFFFFFFFFu);
 	if (!_stricmp(name, "NetConnection")) return av_obj(av_new(p, AVK_NETCONN));
 	if (!_stricmp(name, "NetStream")) return av_obj(av_new(p, AVK_NETSTREAM));
 	if (!_stricmp(name, "LoadVars")) return av_obj(av_new(p, AVK_LOADVARS));
@@ -3640,8 +3777,12 @@ static int av_sound_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args,
 /* Events: functions a script gave a clip (onEnterFrame = function ...), the clip actions of the
    placing, and the objects listening to Mouse and Key. */
 
+static unsigned char av_sim_keys[256];
+static int av_sim_on;
 static int av_key_down(int k) {
-	HWND fg = GetForegroundWindow();
+	HWND fg;
+	if (av_sim_on) return av_sim_keys[k & 255];
+	fg = GetForegroundWindow();
 	DWORD pid = 0;
 	if (fg) GetWindowThreadProcessId(fg, &pid);
 	return pid == GetCurrentProcessId() && (GetAsyncKeyState(k) & 0x8000) != 0;

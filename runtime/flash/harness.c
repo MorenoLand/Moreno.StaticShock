@@ -43,9 +43,17 @@ static void png_write(const char *path, int w, int h, const unsigned *px) {
 	png_chunk(f, "IHDR", hdr, 13), png_chunk(f, "IDAT", out, z), png_chunk(f, "IEND", out, 0);
 	fclose(f), free(rows), free(out);
 }
+static void clip_stats(FlClip *c, int *n, int *vis, int *draw, int *bmp, int *alpha0) {
+	(*n)++;
+	if (c->visible) (*vis)++;
+	if (c->draw) (*draw)++, fprintf(stderr, "drawn clip %s depth=%d visible=%d m=%g,%g,%g,%g,%g,%g mul=%g,%g,%g,%g nfills=%d npaths=%d\n", c->name ? c->name : "-", c->depth, c->visible, c->m.a, c->m.b, c->m.c, c->m.d, c->m.tx, c->m.ty, c->cx.mul[0], c->cx.mul[1], c->cx.mul[2], c->cx.mul[3], c->draw->ngroups, (int)c->draw->bw);
+	if (c->bmp) (*bmp)++;
+	if (c->cx.mul[3] == 0) (*alpha0)++;
+	for (int i = 0; i < c->nlist; i++) if (c->list[i]) clip_stats(c->list[i], n, vis, draw, bmp, alpha0);
+}
 static void clip_dump(FlClip *c, int depth) {
-	fprintf(stderr, "%*s%s char=%d frame=%d/%d playing=%d visible=%d children=%d\n", depth * 2, "", c->name ? c->name : "(unnamed)", c->charId, c->cur, c->movie ? c->movie->nframes : 0, c->playing, c->visible, c->nlist);
-	if (depth < 3) for (int i = 0; i < c->nlist && i < 40; i++) if (c->list[i]) clip_dump(c->list[i], depth + 1);
+	fprintf(stderr, "%*s%s char=%d frame=%d/%d playing=%d visible=%d children=%d tx=%g ty=%g a=%g alpha=%g\n", depth * 2, "", c->name ? c->name : "(unnamed)", c->charId, c->cur, c->movie ? c->movie->nframes : 0, c->playing, c->visible, c->nlist, c->m.tx, c->m.ty, c->m.a, c->cx.mul[3]);
+	if (depth < 6) for (int i = 0; i < c->nlist; i++) if (c->list[i]) clip_dump(c->list[i], depth + 1);
 }
 int main(int argc, char **argv) {
 	FILE *f;
@@ -72,7 +80,15 @@ int main(int argc, char **argv) {
 		else a2_start(a, p->movie->docClass);
 	}
 	frame = 1000.0 / (p->movie->rate > 0 ? p->movie->rate : 12);
+	av_sim_on = 1;
 	for (int i = 1, lc = -2, lp = -1; i <= frames; i++) {
+		for (const char *s = getenv("FLASH_INPUT"); s && *s;) {
+			int t = 0, a = 0, b = 0, c = 0, used = 0;
+			if (sscanf(s, "%d:%d:%d:%d%n", &t, &a, &b, &c, &used) < 4) break;
+			if (t == i) { if (a == 0) av_sim_keys[b & 255] = (unsigned char)c; else flash_player_mouse(p, a - 1, b, c); }
+			s += used;
+			while (*s == ',') s++;
+		}
 		flash_player_tick(p, now + (long long)(i * frame + 1), 1);
 		if (av_diag > 1 && (p->root->cur != lc || p->root->playing != lp)) fprintf(stderr, "root: tick %d frame %d playing %d\n", i, p->root->cur, p->root->playing), lc = p->root->cur, lp = p->root->playing;
 	}
@@ -86,6 +102,7 @@ int main(int argc, char **argv) {
 	for (size_t i = 0; i < (size_t)cv.w * cv.h; i++) h = (h ^ cv.px[i]) * 1099511628211ULL;
 	fprintf(stderr, "frames=%d size=%dx%d fnv1a=%016llx\n", frames, cv.w, cv.h, h);
 	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--info")) fprintf(stderr, "version=%d rate=%g err=%d\n", p->movie->version, p->movie->rate, p->movie->err), clip_dump(p->root, 0);
+	for (int i = 1, n = 0, v = 0, d = 0, b = 0, a = 0; i < argc; i++) if (!strcmp(argv[i], "--info")) clip_stats(p->root, &n, &v, &d, &b, &a), fprintf(stderr, "clips=%d visible=%d drawn=%d bitmaps=%d alpha0=%d\n", n, v, d, b, a);
 	for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--png")) png_write(argv[i + 1], cv.w, cv.h, cv.px);
 	flash_player_free(p);
 	return 0;
