@@ -11,7 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "recomp" / "data"
 FUNC = re.compile(r"^[ \t]*(?:(?:public|private|protected|internal|static|final|override|native|dynamic)\s+)*function\s+(?:(get|set)\s+)?([\w$]+)\s*\(", re.M)
-STATUSES = ("unclaimed", "in_progress", "lifted", "verified", "blocked")
+ANON = re.compile(r"^[ \t]*([^\n]*?)=[ \t]*function[ \t]*\(", re.M)
+STATUSES =("unclaimed", "in_progress", "lifted", "verified", "blocked")
 
 
 def sha256(path):
@@ -91,6 +92,18 @@ def scan(out):
             body = text[m.start():end]
             line = text.count("\n", 0, m.start()) + 1
             funcs.append({"id": "%s:%d" % (rel, line), "class": cls, "name": m.group(2), "kind": m.group(1) or "method", "file": rel, "line": line, "lines": body.count("\n") + 1, "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()})
+        for m in ANON.finditer(text):
+            end = body_end(text, m.end())
+            body = text[m.start():end]
+            line = text.count("\n", 0, m.start()) + 1
+            target = m.group(1).strip().rstrip("=").strip()
+            seg = re.findall(r"\[([^\[\]]*(?:\([^()]*\))?[^\[\]]*)\]\s*$|\.([\w$]+)\s*$|([\w$]+)\s*$", target)
+            name = next((g for g in (seg[0] if seg else ()) if g), target[-40:] or "anonymous")
+            funcs.append({"id": "%s:%d" % (rel, line), "class": cls, "name": name, "kind": "anon", "file": rel, "line": line, "lines": body.count("\n") + 1, "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()})
+    seen = {}
+    for f in funcs:
+        seen[f["id"]] = seen.get(f["id"], 0) + 1
+        if seen[f["id"]] > 1: f["id"] += "#%d" % seen[f["id"]]
     return funcs
 
 
