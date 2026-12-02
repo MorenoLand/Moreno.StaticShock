@@ -2447,7 +2447,7 @@ static void fl_group(FlCtx *x, FlGroup *g) {
 		unsigned col;
 		if (!st || l->pts.n < 2) continue;
 		col = fx_pixel(&x->cx, st->color);
-		for (int k = 1; k < l->pts.n; k++) fl_line(x, l->pts.p[(k - 1) * 2], l->pts.p[(k - 1) * 2 + 1], l->pts.p[k * 2], l->pts.p[k * 2 + 1], (float)(st->width / 20.0), col);
+		for (int k = 1; k < l->pts.n; k++) fl_line(x, l->pts.p[(k - 1) * 2], l->pts.p[(k - 1) * 2 + 1], l->pts.p[k * 2], l->pts.p[k * 2 + 1], (float)(st->width / 20.0) * sqrtf(fabsf(x->m.a * x->m.d - x->m.b * x->m.c)) * 20, col);
 	}
 }
 
