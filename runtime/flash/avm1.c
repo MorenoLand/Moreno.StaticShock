@@ -278,7 +278,14 @@ static AvObj *av_new(FlPlayer *p, int kind) {
 	return o;
 }
 
+static int av_acc_any;
+static unsigned long long av_ops;
 static AvProp *av_find(AvObj *o, const char *name) {
+	if (o->kind == AVK_ARRAY && name[0] >= '0' && name[0] <= '9') {
+		int idx = atoi(name);
+		for (int g = idx; g <= idx + 1; g++) if (g >= 0 && g < o->np && !strcmp(o->p[g].name, name)) return &o->p[g];
+		if (idx + 1 >= o->np) return NULL;
+	}
 	for (int i = 0; i < o->np; i++)
 		if (!_stricmp(o->p[i].name, name)) return &o->p[i];
 	return NULL;
@@ -286,6 +293,7 @@ static AvProp *av_find(AvObj *o, const char *name) {
 
 static void av_set_prop(AvObj *o, const char *name, AvVal v) {
 	AvProp *pr = av_find(o, name);
+	if (name[0] == '_' && name[1] == '_' && (name[2] == 'g' || name[2] == 's') && name[3] == 'e' && name[4] == 't' && name[5] == '_' && name[6] == '_') av_acc_any = 1;
 	if (av_diag > 4 && name[0] == 'C') fprintf(stderr, "set %s kind=%d\n", name, o->kind);
 	if (pr) {
 		av_drop(&pr->v);
@@ -359,7 +367,10 @@ static AvObj *av_clip_obj(FlClip *c) {
 	{
 		/* a class registered for the clip's character (registerClass): its prototype, and its constructor runs on the clip */
 		FlChar *ch = clip_char(c);
-		AvProp *cls = ch && ch->className && *ch->className ? av_find(p->global, ch->className) : NULL;
+		char ckey[200];
+		AvProp *cls = NULL;
+		if (ch && ch->className && *ch->className) snprintf(ckey, sizeof ckey, "class:%s", ch->className), cls = av_find(p->global, ckey);
+		if (ch && ch->className && *ch->className && !cls) cls = av_find(p->global, ch->className);
 		if (cls && cls->v.t == AV_OBJ && cls->v.o->kind == AVK_FUNC) {
 			AvVal fn = av_copy(cls->v), r;
 			o->proto = av_fn_prototype(p, fn.o);
@@ -850,9 +861,12 @@ static int av_builtin_member(FlPlayer *p, AvObj *o, const char *name, AvVal *out
 	return 0;
 }
 
+static int av_is_rect(AvObj *o) { return o->kind == AVK_OBJECT && av_find(o, "width") && av_find(o, "height") && av_find(o, "x") && av_find(o, "y"); }
+static int av_rect_edge(const char *n) { return !_stricmp(n, "left") ? 1 : !_stricmp(n, "top") ? 2 : !_stricmp(n, "right") ? 3 : !_stricmp(n, "bottom") ? 4 : 0; }
 static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int depth);
 static int av_accessor(FlPlayer *p, AvObj *o, const char *prefix, const char *name, AvVal *args, int n, AvVal *out) {
 	char key[160];
+	if (!av_acc_any) return 0;
 	snprintf(key, sizeof key, "%s%s", prefix, name);
 	for (AvObj *q = o; q; q = q->proto) {
 		AvProp *pr = av_find(q, key);
@@ -901,6 +915,11 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 		return av_undef();
 	}
 	if ((pr = av_find(o, name)) != NULL) return av_copy(pr->v);
+	if (o->kind == AVK_OBJECT && av_rect_edge(name) && av_is_rect(o)) {
+		int e = av_rect_edge(name);
+		double x = av_find(o, "x")->v.n, y = av_find(o, "y")->v.n, w = av_find(o, "width")->v.n, h = av_find(o, "height")->v.n;
+		return av_num(e == 1 ? x : e == 2 ? y : e == 3 ? x + w : y + h);
+	}
 	if (!_stricmp(name, "__proto__")) return o->proto ? av_obj(o->proto) : av_undef();
 	if (o->kind == AVK_FUNC && !_stricmp(name, "prototype")) return av_obj(av_fn_prototype(p, o));
 	if (av_builtin_member(p, o, name, &out)) return out;
@@ -948,7 +967,16 @@ static void av_set_member(FlPlayer *p, AvVal obj, const char *name, AvVal v) {
 			if (!len || av_toint(p, len->v) <= i) av_set_prop(o, "length", av_num((double)i + 1));
 		}
 	}
-	if (!av_find(o, name)) {
+	if (o->kind == AVK_OBJECT && av_rect_edge(name) && av_is_rect(o)) {
+		int e = av_rect_edge(name);
+		double nv = av_tonum(p, v), x = av_find(o, "x")->v.n, y = av_find(o, "y")->v.n, w = av_find(o, "width")->v.n, h = av_find(o, "height")->v.n;
+		if (e == 1) av_set_prop(o, "x", av_num(nv)), av_set_prop(o, "width", av_num(w + x - nv));
+		else if (e == 2) av_set_prop(o, "y", av_num(nv)), av_set_prop(o, "height", av_num(h + y - nv));
+		else if (e == 3) av_set_prop(o, "width", av_num(nv - x));
+		else av_set_prop(o, "height", av_num(nv - y));
+		return;
+	}
+	if (o->kind != AVK_ARRAY && !av_find(o, name)) {
 		AvVal ign;
 		if (av_accessor(p, o, "__set__", name, &v, 1, &ign)) { av_drop(&ign); return; }
 	}
@@ -1792,7 +1820,7 @@ static double av_epoch, av_sim_ms;
 static double av_now_ms(void) {
 	FILETIME ft;
 	ULARGE_INTEGER u;
-	if (av_epoch > 0) return av_epoch + av_sim_ms;
+	if (av_epoch > 0) return av_epoch + av_sim_ms + (double)(av_ops / 20000);
 	GetSystemTimeAsFileTime(&ft);
 	u.LowPart = ft.dwLowDateTime;
 	u.HighPart = ft.dwHighDateTime;
@@ -1829,6 +1857,7 @@ static int av_date_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args, 
 static FlImg *av_bmp_of(AvVal v) { return v.t == AV_OBJ && v.o->kind == AVK_BITMAP ? v.o->bmp : NULL; }
 static AvVal av_bmp_new(FlPlayer *p, int w, int h, int alpha, unsigned fill) {
 	AvObj *o = av_new(p, AVK_BITMAP);
+	if (av_diag > 1) fprintf(stderr, "bmpnew %dx%d\n", w, h);
 	o->proto = p->objectProto;
 	o->bmp = (FlImg *)calloc(1, sizeof(FlImg));
 	o->bmp->w = w > 0 ? w : 1, o->bmp->h = h > 0 ? h : 1;
@@ -1987,8 +2016,10 @@ static AvVal av_call_method(FlPlayer *p, AvVal obj, const char *name, AvVal *arg
 			av_drop(&m);
 			return ret;
 		}
-		fn = av_get_member(p, obj, name);
+		if (o->kind == AVK_ARRAY && (!_stricmp(name, "push") || !_stricmp(name, "pop") || !_stricmp(name, "shift") || !_stricmp(name, "unshift") || !_stricmp(name, "splice") || !_stricmp(name, "slice") || !_stricmp(name, "concat") || !_stricmp(name, "join") || !_stricmp(name, "sort") || !_stricmp(name, "reverse") || !_stricmp(name, "indexOf") || !_stricmp(name, "sortOn"))) fn = av_undef();
+		else fn = av_get_member(p, obj, name);
 		if (fn.t == AV_OBJ && fn.o->kind == AVK_FUNC) {
+			if (getenv("FLASH_AREA") && !strcmp(name, "GetCellList_Area")) { static int cnt; if (cnt == 0) av_trace_on = 1; if (cnt++ < 6) for (int q = 0; q < n; q++) { fprintf(stderr, "AREA arg%d t=%d n=%g", q, args[q].t, args[q].n); if (args[q].t == AV_OBJ) for (int k2 = 0; k2 < args[q].o->np && k2 < 12; k2++) fprintf(stderr, " %s=%g", args[q].o->p[k2].name, args[q].o->p[k2].v.n); fprintf(stderr, "%c", 10); } }
 			ret = av_call(p, fn, obj, args, n, depth);
 			av_drop(&fn);
 			return ret;
@@ -2113,7 +2144,11 @@ static AvVal av_call_method(FlPlayer *p, AvVal obj, const char *name, AvVal *arg
 			if (av_diag > 1 && args[1].t == AV_UNDEF) { AvProp *w = av_find(p->global, "World"); AvProp *in = w && w->v.t == AV_OBJ ? av_find(w->v.o, "Init") : NULL; if (in && in->v.t == AV_OBJ) for (int q = 0; q < in->v.o->np; q++) fprintf(stderr, "World.Init has %s\n", in->v.o->p[q].name); }
 			if (av_diag > 1) fprintf(stderr, "registerClass %s found=%d type=%d\n", link, movie_exported(p->movie, link) != NULL, args[1].t);
 			FlChar *ch = movie_exported(p->movie, link);
-			if (ch) av_set_prop(p->global, link, args[1]), free(ch->className), ch->className = gui_strdup(link);
+			if (ch) {
+				char ckey[200];
+				snprintf(ckey, sizeof ckey, "class:%s", link);
+				av_set_prop(p->global, ckey, args[1]), free(ch->className), ch->className = gui_strdup(link);
+			}
 			free(link);
 			return av_bool(ch != NULL);
 		}
@@ -2182,7 +2217,28 @@ matrix_done:
 		if (!_stricmp(name, "contains")) return av_bool(dx >= x && dy >= y && dx < x + w && dy < y + h);
 		if (!_stricmp(name, "isEmpty")) return av_bool(w <= 0 || h <= 0);
 	}
-	if (obj.t == AV_OBJ && av_diag > 1) fprintf(stderr, "avm1: method %s not found kind=%d\n", name, obj.o->kind);
+	if (obj.t == AV_OBJ && obj.o->kind == AVK_OBJECT && av_find(obj.o, "x") && av_find(obj.o, "y") && !av_find(obj.o, "width") && !av_find(obj.o, "tx")) {
+		double x = av_member_num(p, obj, "x", 0), y = av_member_num(p, obj, "y", 0);
+		double ox = n > 0 ? av_member_num(p, args[0], "x", 0) : 0, oy = n > 0 ? av_member_num(p, args[0], "y", 0) : 0;
+		AvObj *r = NULL;
+		if (!_stricmp(name, "clone")) r = av_new(p, AVK_OBJECT), av_set_prop(r, "x", av_num(x)), av_set_prop(r, "y", av_num(y));
+		else if (!_stricmp(name, "add")) r = av_new(p, AVK_OBJECT), av_set_prop(r, "x", av_num(x + ox)), av_set_prop(r, "y", av_num(y + oy));
+		else if (!_stricmp(name, "subtract")) r = av_new(p, AVK_OBJECT), av_set_prop(r, "x", av_num(x - ox)), av_set_prop(r, "y", av_num(y - oy));
+		else if (!_stricmp(name, "offset")) {
+			av_set_prop(obj.o, "x", av_num(x + (n > 0 ? av_tonum(p, args[0]) : 0))), av_set_prop(obj.o, "y", av_num(y + (n > 1 ? av_tonum(p, args[1]) : 0)));
+			return av_undef();
+		} else if (!_stricmp(name, "equals")) return av_bool(n > 0 && ox == x && oy == y);
+		else if (!_stricmp(name, "normalize")) {
+			double len = sqrt(x * x + y * y), want = n > 0 ? av_tonum(p, args[0]) : 1;
+			if (len > 0) av_set_prop(obj.o, "x", av_num(x / len * want)), av_set_prop(obj.o, "y", av_num(y / len * want));
+			return av_undef();
+		}
+		if (r) {
+			r->proto = p->objectProto;
+			return av_obj(r);
+		}
+	}
+	if (obj.t == AV_OBJ && av_diag > 1) { AvVal cid = av_get_member(p, obj, "_CLASSID_"); fprintf(stderr, "avm1: method %s not found kind=%d cls=%s np=%d proto=%d\n", name, obj.o->kind, cid.t == AV_STR ? cid.s : "?", obj.o->np, obj.o->proto != NULL); for (AvObj *q = obj.o->proto; q; q = q->proto) { AvProp *cp = av_find(q, "_CLASSID_"); fprintf(stderr, "  chain %s np=%d\n", cp && cp->v.t == AV_STR ? cp->v.s : "?", q->np); } }
 	if (obj.t == AV_STR) av_string_method(p, obj.s, name, args, n, &ret);
 	else if (obj.t == AV_NUM && !_stricmp(name, "toString")) {
 		char b[80];
@@ -2234,7 +2290,7 @@ static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int
 			if (fp && fp->v.t == AV_OBJ) own = fp->v.o;
 			for (q = thisv.t == AV_OBJ ? thisv.o->proto : NULL; q; q = q->proto) {
 				int hit = q == own;
-				for (int i = 0; !hit && i < q->np; i++) hit = q->p[i].v.t == AV_OBJ && q->p[i].v.o == f;
+				for (int i = 0; !hit && i < q->np; i++) hit = q->p[i].v.t == AV_OBJ && q->p[i].v.o == f && strcmp(q->p[i].name, "constructor") && strcmp(q->p[i].name, "__constructor__");
 				if (hit) { home = q; break; }
 			}
 			sup = av_new(p, AVK_SUPER);
@@ -2438,7 +2494,7 @@ static int av_global_function(FlPlayer *p, AvScope *sc, const char *name, AvVal 
 	else if (!_stricmp(name, "isFinite")) {
 		double d = n ? av_tonum(p, args[0]) : NAN;
 		*ret = av_bool(d == d && d != HUGE_VAL && d != -HUGE_VAL);
-	} else if (!_stricmp(name, "getTimer")) *ret = av_num((double)p->now);
+	} else if (!_stricmp(name, "getTimer")) *ret = av_num((double)p->now + (av_epoch > 0 ? (double)(av_ops / 20000) : 0));
 	else if (!_stricmp(name, "setInterval")) *ret = av_num(av_set_interval(p, args, n));
 	else if (!_stricmp(name, "clearInterval")) {
 		if (n) av_clear_interval(p, av_toint(p, args[0]));
@@ -2534,11 +2590,11 @@ static void av_run_code_block(FlPlayer *p, FlClip *t, const FlCode *c);
 static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 	FlPlayer *p = F->p;
 	int ip = 0;
-	while (ip >= -F->lead && ip < len && F->steps++ < 50000000 && !F->done && !p->throwing) {
+	while (ip >= -F->lead && ip < len && (av_ops++, F->steps++ < 50000000) && !F->done && !p->throwing) {
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
-		if (av_diag > 3 && (av_diag < 6 || (av_trace_on && (op == 0x4E || op == 0x4F || op == 0x52 || op == 0x34 || op == 0x43)))) {
+		if (av_diag > 3 && (av_diag < 6 || (av_trace_on && (av_diag == 7 || op == 0x4E || op == 0x4F || op == 0x52 || op == 0x34 || op == 0x43)))) {
 			fprintf(stderr, "op %02X ip=%d len=%d depth=%d sp=%d", op, ip - 1, len, depth, st.n);
 			if (st.n) {
 				AvVal tv = st.v[st.n - 1];
@@ -3025,7 +3081,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			char *name;
 			b = st_pop(&st), a = st_pop(&st);
 			name = av_tostr(p, b);
-			st_push(&st, av_get_member(p, a, name));
+			{ AvVal gm = av_get_member(p, a, name); if (av_trace_on && gm.t == AV_UNDEF) { AvVal cid = a.t == AV_OBJ ? av_get_member(p, a, "_CLASSID_") : av_undef(); fprintf(stderr, "UNDEF %s on t=%d kind=%d cls=%s\n", name, a.t, a.t == AV_OBJ ? a.o->kind : -1, cid.t == AV_STR ? cid.s : "?"); } st_push(&st, gm); }
 			free(name);
 			av_drop(&a), av_drop(&b);
 			break;

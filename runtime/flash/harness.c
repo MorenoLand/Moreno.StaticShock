@@ -107,6 +107,7 @@ int main(int argc, char **argv) {
 			while (*s == ',') s++;
 		}
 		flash_player_tick(p, now + (long long)(i * frame + 1), 1);
+		if (getenv("FLASH_OPS")) { static unsigned long long last; if (av_ops - last > (getenv("FLASH_OPS_MIN") ? (unsigned long long)atoll(getenv("FLASH_OPS_MIN")) : 1000000ULL)) fprintf(stderr, "heavy tick %d ops %llu\n", i, av_ops - last); last = av_ops; }
 		if (av_diag > 1 && (p->root->cur != lc || p->root->playing != lp)) fprintf(stderr, "root: tick %d frame %d playing %d\n", i, p->root->cur, p->root->playing), lc = p->root->cur, lp = p->root->playing;
 	}
 	memset(&cv, 0, sizeof cv);
