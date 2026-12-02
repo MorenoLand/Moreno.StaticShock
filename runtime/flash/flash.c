@@ -1903,7 +1903,9 @@ static void av_queue(FlClip *c, FlCode *code);
 /* the events of a clip's actions (the flag bits of PlaceObject's clip events) */
 enum { CE_LOAD = 1, CE_ENTER = 2, CE_UNLOAD = 4, CE_MMOVE = 8, CE_MDOWN = 16, CE_MUP = 32, CE_KDOWN = 64, CE_KUP = 128, CE_DATA = 256, CE_INIT = 512, CE_PRESS = 1024, CE_RELEASE = 2048, CE_RELOUT = 4096, CE_ROLLOVER = 8192, CE_ROLLOUT = 16384, CE_DRAGOVER = 32768, CE_DRAGOUT = 65536 };
 
+static unsigned fl_ngen;
 static FlClip *clip_new(void) {
+	fl_ngen++;
 	FlClip *c = (FlClip *)calloc(1, sizeof *c);
 	c->depth = -1;
 	c->cur = -1;
@@ -1935,6 +1937,7 @@ static void list_clear(FlClip *c) {
 }
 
 static void clip_free(FlClip *c) {
+	fl_ngen++;
 	if (!c) return;
 	av_clip_gone(c);
 	shape_free(c->draw);
@@ -1950,6 +1953,7 @@ static void clip_free(FlClip *c) {
 }
 
 static FlClip *list_at(FlClip *c, int depth, int create) {
+	fl_ngen++;
 	if ((unsigned)depth > 0x1FFFF || (!create && depth >= c->nlist)) return NULL;
 	if (depth >= c->nlist) {
 		c->list = (FlClip **)realloc(c->list, (size_t)(depth + 1) * sizeof(FlClip *));
@@ -2032,6 +2036,7 @@ static void clip_set_char(FlClip *c, int id) {
 }
 
 static void clip_reset(FlClip *c) {
+	fl_ngen++;
 	clip_set_char(c, 0);
 	free(c->name);
 	c->name = NULL;
@@ -2069,7 +2074,7 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 			if (t->hasFilt) c->filt = t->filt, c->nfilt = t->nfilt;
 		if (t->hasName) {
 			free(c->name);
-			c->name = gui_strdup(t->name);
+			c->name = gui_strdup(t->name), fl_ngen++;
 		}
 		if (isNew) {
 			clip_set_char(c, t->charId);
@@ -2084,7 +2089,7 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 	case 2:
 		if (t->depth >= 0 && t->depth < list->nlist && list->list[t->depth]) {
 			clip_free(list->list[t->depth]);
-			list->list[t->depth] = NULL;
+			list->list[t->depth] = NULL, fl_ngen++;
 		}
 		break;
 	case 3:
@@ -2215,21 +2220,21 @@ static void clip_rewind(FlClip *c, int frame, int raise) {
 		if (!e || !e->used) {
 			if (k) {
 				clip_free(k);
-				c->list[d] = NULL;
+				c->list[d] = NULL, fl_ngen++;
 			}
 			continue;
 		}
 		if (!k || k->charId != e->charId) {
 			if (k) {
 				clip_free(k);
-				c->list[d] = NULL;
+				c->list[d] = NULL, fl_ngen++;
 			}
 			k = list_at(c, d, 1);
 			k->m = e->m;
 			k->cx = e->cx;
 			k->ratio = e->ratio;
 			k->clipDepth = e->clipDepth;
-			k->name = e->name ? gui_strdup(e->name) : NULL;
+			k->name = e->name ? gui_strdup(e->name) : NULL, fl_ngen++;
 			k->acts = e->acts;
 			k->nacts = e->nacts;
 			clip_set_char(k, e->charId);

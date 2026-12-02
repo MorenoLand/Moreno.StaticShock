@@ -411,9 +411,16 @@ static void av_clip_gone(FlClip *c) {
 }
 
 static FlClip *av_child(FlClip *c, const char *name) {
+	static struct { FlClip *c, *r; unsigned gen; unsigned long long h; } memo[512];
+	unsigned long long h = 14695981039346656037ULL;
+	int k;
 	if (!c || !name || !*name) return NULL;
+	for (const char *q = name; *q; q++) h = (h ^ (unsigned char)tolower((unsigned char)*q)) * 1099511628211ULL;
+	k = (int)((h ^ ((unsigned long long)(size_t)c >> 4)) & 511);
+	if (memo[k].c == c && memo[k].h == h && memo[k].gen == fl_ngen) return memo[k].r;
+	memo[k].c = c, memo[k].h = h, memo[k].gen = fl_ngen, memo[k].r = NULL;
 	for (int i = 0; i < c->nlist; i++)
-		if (c->list[i] && c->list[i]->name && !_stricmp(c->list[i]->name, name)) return c->list[i];
+		if (c->list[i] && c->list[i]->name && !_stricmp(c->list[i]->name, name)) return memo[k].r = c->list[i];
 	return NULL;
 }
 
@@ -678,7 +685,7 @@ static void av_set_clip_prop(FlPlayer *p, FlClip *c, int k, AvVal v) {
 	case 13: {
 		char *s = av_tostr(p, v);
 		free(c->name);
-		c->name = s;
+		c->name = s, fl_ngen++;
 		break;
 	}
 	}
@@ -1417,10 +1424,10 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 		}
 		if (depth < list->nlist && list->list[depth]) {
 			clip_free(list->list[depth]);
-			list->list[depth] = NULL;
+			list->list[depth] = NULL, fl_ngen++;
 		}
 		k = list_at(list, depth, 1);
-		k->name = cname;
+		k->name = cname, fl_ngen++;
 		if (dup) {
 			k->m = c->m;
 			k->cx = c->cx;
@@ -1475,7 +1482,7 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 			FlClip *par = c->parent;
 			int d = c->depth;
 			clip_free(c);
-			par->list[d] = NULL;
+			par->list[d] = NULL, fl_ngen++;
 		}
 	} else if (!_stricmp(name, "swapDepths")) {
 		FlClip *par = c->parent;
@@ -1489,8 +1496,8 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 			list_at(par, to, 0);
 			if (to >= par->nlist) list_at(par, to, 1), clip_free(par->list[to]), par->list[to] = NULL;
 			other = par->list[to];
-			par->list[to] = c;
-			par->list[from] = other;
+			par->list[to] = c, fl_ngen++;
+			par->list[from] = other, fl_ngen++;
 			c->depth = to;
 			if (other) other->depth = from;
 			c->scripted = 1;
