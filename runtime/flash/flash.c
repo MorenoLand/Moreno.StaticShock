@@ -975,7 +975,7 @@ static int movie_export_id(FlMovie *m, const char *name) {
 static FlChar *movie_exported(FlMovie *m, const char *name) {
 	for (; m; m = m->parent)
 		for (int i = 0; i < m->nexports; i++)
-			if (!strcmp(m->exports[i].name, name)) return movie_char(m, m->exports[i].id);
+			if (!_stricmp(m->exports[i].name, name)) return movie_char(m, m->exports[i].id);
 	return NULL;
 }
 
@@ -2686,9 +2686,14 @@ static void fl_draw_clip_to_image(FlClip *c, FlImg *im, FlMat m, FlMovie *movie)
 	memset(&x, 0, sizeof x);
 	x.cv = &cv, x.cx = fx_id(), x.movie = c->movie ? c->movie : movie, x.m = m;
 	fm_concat(&x.m, &s);
-	c->m = fm_id();
-	clip_render(c, x);
-	c->m = keep;
+	{
+		int vis = c->visible;
+		c->visible = 1;
+		c->m = fm_id();
+		clip_render(c, x);
+		c->m = keep;
+		c->visible = vis;
+	}
 }
 
 /* the button clip under a point of the screen, topmost first; m is what the

@@ -284,7 +284,7 @@ static AvProp *av_find(AvObj *o, const char *name) {
 	if (o->kind == AVK_ARRAY && name[0] >= '0' && name[0] <= '9') {
 		int idx = atoi(name);
 		for (int g = idx; g <= idx + 1; g++) if (g >= 0 && g < o->np && !strcmp(o->p[g].name, name)) return &o->p[g];
-		if (idx + 1 >= o->np) return NULL;
+		if (o->np > 64 && idx + 1 >= o->np && !strcmp(o->p[o->np - 1].name, "length") == 0 && atoi(o->p[o->np - 1].name) == idx - 1) return NULL;
 	}
 	for (int i = 0; i < o->np; i++)
 		if (!_stricmp(o->p[i].name, name)) return &o->p[i];
@@ -891,6 +891,7 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 		if (!_stricmp(name, "width")) return av_num(o->bmp->w);
 		if (!_stricmp(name, "height")) return av_num(o->bmp->h);
 		if (!_stricmp(name, "transparent")) return av_bool(o->bmpAlpha);
+		if (!_stricmp(name, "rectangle")) { AvObj *r = av_new(p, AVK_OBJECT); r->proto = p->objectProto; av_set_prop(r, "x", av_num(0)), av_set_prop(r, "y", av_num(0)), av_set_prop(r, "width", av_num(o->bmp->w)), av_set_prop(r, "height", av_num(o->bmp->h)); return av_obj(r); }
 	}
 	if (o->kind == AVK_CLIP) {
 		FlClip *c = o->clip, *k;
@@ -915,6 +916,14 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 		return av_undef();
 	}
 	if ((pr = av_find(o, name)) != NULL) return av_copy(pr->v);
+	if (o->kind == AVK_OBJECT && (!_stricmp(name, "size") || !_stricmp(name, "topLeft") || !_stricmp(name, "bottomRight")) && av_is_rect(o)) {
+		double x = av_find(o, "x")->v.n, y = av_find(o, "y")->v.n, w = av_find(o, "width")->v.n, h = av_find(o, "height")->v.n;
+		AvObj *r = av_new(p, AVK_OBJECT);
+		int s = !_stricmp(name, "size"), b = !_stricmp(name, "bottomRight");
+		r->proto = p->objectProto;
+		av_set_prop(r, "x", av_num(s ? w : b ? x + w : x)), av_set_prop(r, "y", av_num(s ? h : b ? y + h : y));
+		return av_obj(r);
+	}
 	if (o->kind == AVK_OBJECT && av_rect_edge(name) && av_is_rect(o)) {
 		int e = av_rect_edge(name);
 		double x = av_find(o, "x")->v.n, y = av_find(o, "y")->v.n, w = av_find(o, "width")->v.n, h = av_find(o, "height")->v.n;
@@ -1937,6 +1946,7 @@ static int av_bitmap_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args
 	} else if (!_stricmp(name, "copyPixels") && n > 2) {
 		FlImg *src = av_bmp_of(args[0]);
 		int sx = av_member_int(p, args[1], "x"), sy = av_member_int(p, args[1], "y"), sw = av_member_int(p, args[1], "width"), sh = av_member_int(p, args[1], "height"), dx = av_member_int(p, args[2], "x"), dy = av_member_int(p, args[2], "y");
+		if (getenv("FLASH_DRAWDBG") && src) fprintf(stderr, "COPY src=%dx%d rect=%d,%d,%d,%d dst=%dx%d at %d,%d%c", src->w, src->h, sx, sy, sw, sh, im->w, im->h, dx, dy, 10);
 		if (src)
 			for (int y = 0; y < sh; y++)
 				for (int x = 0; x < sw; x++) {
@@ -1950,6 +1960,7 @@ static int av_bitmap_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args
 		if (src) av_bmp_blit(im, src, 0, 0, src->w, src->h, &m, 1);
 		else if (args[0].t == AV_OBJ && args[0].o->kind == AVK_CLIP && args[0].o->clip) {
 			fl_draw_clip_to_image(args[0].o->clip, im, m, p->movie);
+			if (getenv("FLASH_DRAWDBG")) { long cnt = 0; for (long q = 0; q < (long)im->w * im->h; q++) cnt += im->px[q] >> 24 != 0; FlClip *dc = args[0].o->clip; fprintf(stderr, "DRAW %dx%d opaque=%ld children=%d vis=%d m=%g,%g,%g,%g,%g,%g%c", im->w, im->h, cnt, dc->nlist, dc->visible, m.a, m.b, m.c, m.d, m.tx, m.ty, 10); }
 		}
 	} else if (!_stricmp(name, "clone")) {
 		*ret = av_bmp_new(p, im->w, im->h, o->bmpAlpha, 0);
@@ -2594,7 +2605,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
-		if (av_diag > 3 && (av_diag < 6 || (av_trace_on && (av_diag == 7 || op == 0x4E || op == 0x4F || op == 0x52 || op == 0x34 || op == 0x43)))) {
+		if ((av_trace_on && getenv("FLASH_TRACE_ALL")) || av_diag > 3 && (av_diag < 6 || (av_trace_on && (av_diag == 7 || op == 0x4E || op == 0x4F || op == 0x52 || op == 0x34 || op == 0x43)))) {
 			fprintf(stderr, "op %02X ip=%d len=%d depth=%d sp=%d", op, ip - 1, len, depth, st.n);
 			if (st.n) {
 				AvVal tv = st.v[st.n - 1];
