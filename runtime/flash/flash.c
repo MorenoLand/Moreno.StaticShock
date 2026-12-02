@@ -1215,6 +1215,36 @@ static void rd_glyphs(FlRd *r, FlFont *f, const unsigned *offs, int n, size_t ta
 
 static int movie_read_tag(FlMovie *m, FlRd *r);
 
+/* filters are read over */
+static void rd_filters(FlRd *r) {
+	int count = (int)rd_u8(r);
+	for (int i = 0; i < count; i++) {
+		int id = (int)rd_u8(r);
+		if (id == 0 || id == 2 || id == 3 || id == 4 || id == 7) {
+			int colors = 1;
+			if (id == 4 || id == 7) colors = (int)rd_u8(r);
+			rd_rgba(r);
+			if (id == 3) rd_rgba(r);
+			else if ((id == 4 || id == 7) && colors > 0)
+				for (int k = 0; k < colors; k++) rd_u8(r);
+			rd_u32(r), rd_u32(r);
+			if (id != 2) rd_u32(r), rd_u32(r);
+			rd_u16(r);
+			rd_u8(r);
+		} else if (id == 1) {
+			rd_u32(r), rd_u32(r), rd_u8(r);
+		} else if (id == 5) {
+			int cols = (int)rd_u8(r), rows = (int)rd_u8(r);
+			rd_u16(r), rd_u16(r);
+			for (int k = 0; k < cols * rows; k++) rd_u16(r);
+			rd_rgba(r);
+			rd_u8(r);
+		} else if (id == 6) {
+			for (int k = 0; k < 20; k++) rd_u16(r);
+		}
+	}
+}
+
 static void rd_place(FlMovie *m, FlRd *r, int ver) {
 	FlTag t;
 	int hasActions, hasChar, hasMove, flags = 0;
@@ -1239,35 +1269,7 @@ static void rd_place(FlMovie *m, FlRd *r, int ver) {
 	if (t.hasRatio) t.ratio = (float)(rd_u16(r) / 65535.0);
 	if (t.hasName) t.name = rd_string(r);
 	if (t.hasClipDepth) t.clipDepth = (int)rd_u16(r);
-	if (flags & 1) {
-		/* filters are read over */
-		int count = (int)rd_u8(r);
-		for (int i = 0; i < count; i++) {
-			int id = (int)rd_u8(r);
-			if (id == 0 || id == 2 || id == 3 || id == 4 || id == 7) {
-				int colors = 1;
-				if (id == 4 || id == 7) colors = (int)rd_u8(r);
-				rd_rgba(r);
-				if (id == 3) rd_rgba(r);
-				else if ((id == 4 || id == 7) && colors > 0)
-					for (int k = 0; k < colors; k++) rd_u8(r);
-				rd_u32(r), rd_u32(r);
-				if (id != 2) rd_u32(r), rd_u32(r);
-				rd_u16(r);
-				rd_u8(r);
-			} else if (id == 1) {
-				rd_u32(r), rd_u32(r), rd_u8(r);
-			} else if (id == 5) {
-				int cols = (int)rd_u8(r), rows = (int)rd_u8(r);
-				rd_u16(r), rd_u16(r);
-				for (int k = 0; k < cols * rows; k++) rd_u16(r);
-				rd_rgba(r);
-				rd_u8(r);
-			} else if (id == 6) {
-				for (int k = 0; k < 20; k++) rd_u16(r);
-			}
-		}
-	}
+	if (flags & 1) rd_filters(r);
 	if (flags & 2) rd_u8(r);
 	if (flags & 4) rd_u8(r);
 	if (hasActions) {
@@ -1532,6 +1534,8 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 			b.depth = (int)rd_u16(r);
 			b.m = rd_matrix(r);
 			b.cx = rd_cxform(r);
+			if (flags & 16) rd_filters(r);
+			if (flags & 32) rd_u8(r);
 			c->brecs = (FlButtonRec *)realloc(c->brecs, (size_t)(c->nbrecs + 1) * sizeof(FlButtonRec));
 			c->brecs[c->nbrecs++] = b;
 			flags = (int)rd_u8(r);
@@ -2614,15 +2618,20 @@ static void inst_draw(FlInst *i, FlCtx x) {
 		break;
 	}
 	case FLC_BUTTON: {
-		int k;
-		FlInst *ri;
+		int n = 0, ord[64];
+		FlClip *root = i->owner ? clip_root(i->owner) : NULL;
+		int over = root && root->under == i->owner, down = over && root->mdown;
 		button_records(i, x.movie);
-		k = button_active(i, 0);
-		if (k < 0) break;
-		ri = (FlInst *)i->recInst[k];
-		if (!ch->brecs[k].m.ident) fm_concat(&x.m, &ch->brecs[k].m);
-		if (!ch->brecs[k].cx.ident) fx_concat(&x.cx, &ch->brecs[k].cx);
-		inst_draw(ri, x);
+		for (int pass = 0; pass < 2 && !n; pass++)
+			for (int k = 0; k < i->nrec && n < 64; k++) if ((pass ? ch->brecs[k].up : down ? ch->brecs[k].down : over ? ch->brecs[k].over : ch->brecs[k].up) && i->recInst[k]) ord[n++] = k;
+		for (int a = 1; a < n; a++) for (int b = a; b > 0 && ch->brecs[ord[b]].depth < ch->brecs[ord[b - 1]].depth; b--) { int t = ord[b]; ord[b] = ord[b - 1]; ord[b - 1] = t; }
+		for (int a = 0; a < n; a++) {
+			FlCtx y = x;
+			FlButtonRec *r = &ch->brecs[ord[a]];
+			if (!r->m.ident) fm_concat(&y.m, &r->m);
+			if (!r->cx.ident) fx_concat(&y.cx, &r->cx);
+			inst_draw((FlInst *)i->recInst[ord[a]], y);
+		}
 		break;
 	}
 	case FLC_SPRITE:
