@@ -1783,8 +1783,14 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 
 #ifdef FL_SNAP_C
 static FlMovie *movie_load(const unsigned char *data, size_t n) {
-	sn_in = (const unsigned char *)fl_snap, sn_rd = 1;
-	return sn_top(NULL);
+	unsigned char *raw = (unsigned char *)malloc(fl_snap_raw);
+	FlMovie *m;
+	inflate_produced = 0;
+	if (inflate_zlib((const unsigned char *)fl_snap, fl_snap_len, raw, fl_snap_raw) || inflate_produced != fl_snap_raw) return free(raw), NULL;
+	sn_in = raw, sn_rd = 1;
+	m = sn_top(NULL);
+	free(raw);
+	return m;
 }
 #else
 static FlMovie *movie_load(const unsigned char *data, size_t n) {
