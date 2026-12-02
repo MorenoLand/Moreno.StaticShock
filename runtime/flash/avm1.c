@@ -2043,6 +2043,22 @@ static int av_bitmap_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args
 			}
 			free(a0), free(a1), free(snap);
 		}
+	if (src && fk && fk->v.t == AV_STR && !_stricmp(fk->v.s, "ColorMatrixFilter")) {
+		int sx = av_member_int(p, args[1], "x"), sy = av_member_int(p, args[1], "y"), sw = av_member_int(p, args[1], "width"), sh = av_member_int(p, args[1], "height"), dx = av_member_int(p, args[2], "x"), dy = av_member_int(p, args[2], "y");
+		AvVal mv = av_get_member(p, args[3], "matrix");
+		double mt[20];
+		for (int q = 0; q < 20; q++) { char kn[8]; sprintf(kn, "%d", q); mt[q] = mv.t == AV_OBJ ? av_tonum(p, av_get_member(p, mv, kn)) : (q % 6 == 0 && q < 19); }
+		for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+			int X = sx + x, Y = sy + y, DX = dx + x, DY = dy + y;
+			unsigned v, a;
+			double c[4], r[4];
+			if (X < 0 || Y < 0 || X >= src->w || Y >= src->h || DX < 0 || DY < 0 || DX >= im->w || DY >= im->h) continue;
+			v = src->px[(size_t)Y * src->w + X], a = v >> 24;
+			c[0] = a ? (v >> 16 & 255) * 255.0 / a : 0, c[1] = a ? (v >> 8 & 255) * 255.0 / a : 0, c[2] = a ? (v & 255) * 255.0 / a : 0, c[3] = a;
+			for (int q = 0; q < 4; q++) { r[q] = mt[q * 5] * c[0] + mt[q * 5 + 1] * c[1] + mt[q * 5 + 2] * c[2] + mt[q * 5 + 3] * c[3] + mt[q * 5 + 4]; r[q] = r[q] < 0 ? 0 : r[q] > 255 ? 255 : r[q]; }
+			im->px[(size_t)DY * im->w + DX] = (unsigned)(r[3] + 0.5) << 24 | (unsigned)(r[0] * r[3] / 255 + 0.5) << 16 | (unsigned)(r[1] * r[3] / 255 + 0.5) << 8 | (unsigned)(r[2] * r[3] / 255 + 0.5);
+		}
+	}
 	} else if (!_stricmp(name, "clone")) {
 		*ret = av_bmp_new(p, im->w, im->h, o->bmpAlpha, 0);
 		memcpy(ret->o->bmp->px, im->px, (size_t)im->w * im->h * 4);
@@ -2465,6 +2481,13 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 		o->proto = p->objectProto;
 		av_set_prop(o, "filterKind", av_str(name));
 		for (int q = 0; q < (shadow ? 11 : 6); q++) av_set_prop(o, shadow ? dk[q] : gk[q], av_num(q < n && args[q].t != AV_UNDEF ? av_tonum(p, args[q]) : shadow ? dd[q] : gd[q]));
+		return av_obj(o);
+	}
+	if (!_stricmp(name, "ColorMatrixFilter")) {
+		o = av_new(p, AVK_OBJECT);
+		o->proto = p->objectProto;
+		av_set_prop(o, "filterKind", av_str(name));
+		if (n > 0) av_set_prop(o, "matrix", args[0]);
 		return av_obj(o);
 	}
 	if (!_stricmp(name, "BitmapData")) return av_bmp_new(p, n > 0 ? av_toint(p, args[0]) : 1, n > 1 ? av_toint(p, args[1]) : 1, n > 2 ? av_tobool(p, args[2]) : 1, n > 3 ? (unsigned)(long long)av_tonum(p, args[3]) : 0xFFFFFFFFu);
@@ -4286,14 +4309,14 @@ static void av_init_globals(FlPlayer *p) {
 			av_set_prop(geom, shapes[i], av_obj(n));
 		}
 		av_set_prop(fl, "geom", av_obj(geom)), av_set_prop(fl, "display", av_obj(disp)), av_set_prop(fl, "filters", av_obj(filt));
-		static const char *dshapes[] = {"BitmapData"}, *fshapes[] = {"GlowFilter", "DropShadowFilter", "BlurFilter"};
+		static const char *dshapes[] = {"BitmapData"}, *fshapes[] = {"GlowFilter", "DropShadowFilter", "BlurFilter", "ColorMatrixFilter"};
 		AvObj *sys = av_new(p, AVK_OBJECT);
 		for (size_t i = 0; i < 1; i++) {
 			AvObj *n = av_new(p, AVK_NATIVE);
 			n->native = gui_strdup(dshapes[i]);
 			av_set_prop(disp, dshapes[i], av_obj(n));
 		}
-		for (size_t i = 0; i < 3; i++) {
+		for (size_t i = 0; i < 4; i++) {
 			AvObj *n = av_new(p, AVK_NATIVE);
 			n->native = gui_strdup(fshapes[i]);
 			av_set_prop(filt, fshapes[i], av_obj(n));
