@@ -61,6 +61,7 @@ static void obj_dump(FlClip *c, const char *want) {
 	for (int i = 0; i < c->nlist; i++) if (c->list[i]) obj_dump(c->list[i], want);
 }
 static void clip_dump(FlClip *c, int depth) {
+	if (av_has_handler(c)) fprintf(stderr, "HANDLER ");
 	fprintf(stderr, "%*s%s char=%d frame=%d/%d playing=%d visible=%d children=%d tx=%g ty=%g a=%g alpha=%g\n", depth * 2, "", c->name ? c->name : "(unnamed)", c->charId, c->cur, c->movie ? c->movie->nframes : 0, c->playing, c->visible, c->nlist, c->m.tx, c->m.ty, c->m.a, c->cx.mul[3]);
 	if (depth < 6) for (int i = 0; i < c->nlist; i++) if (c->list[i]) clip_dump(c->list[i], depth + 1);
 }
@@ -90,7 +91,14 @@ int main(int argc, char **argv) {
 	}
 	frame = 1000.0 / (p->movie->rate > 0 ? p->movie->rate : 12);
 	av_sim_on = 1;
+	memset(&cv, 0, sizeof cv);
+	cv.w = (int)(p->movie->fw > 0 ? p->movie->fw / 20 : 550), cv.h = (int)(p->movie->fh > 0 ? p->movie->fh / 20 : 400);
+	cv.px = (unsigned *)calloc((size_t)cv.w * cv.h, 4);
+	cv.clip = rect_make(0, 0, cv.w, cv.h);
+	flash_player_draw(p, &cv, cv.clip);
+	free(cv.px);
 	for (int i = 1, lc = -2, lp = -1; i <= frames; i++) {
+		av_trace_on = getenv("FLASH_TRACE_FROM") && i >= atoi(getenv("FLASH_TRACE_FROM")) && i < atoi(getenv("FLASH_TRACE_FROM")) + (getenv("FLASH_TRACE_N") ? atoi(getenv("FLASH_TRACE_N")) : 2);
 		for (const char *s = getenv("FLASH_INPUT"); s && *s;) {
 			int t = 0, a = 0, b = 0, c = 0, used = 0;
 			if (sscanf(s, "%d:%d:%d:%d%n", &t, &a, &b, &c, &used) < 4) break;
@@ -98,7 +106,6 @@ int main(int argc, char **argv) {
 			s += used;
 			while (*s == ',') s++;
 		}
-		av_trace_on = getenv("FLASH_TRACE_FROM") && i >= atoi(getenv("FLASH_TRACE_FROM")) && i < atoi(getenv("FLASH_TRACE_FROM")) + 2;
 		flash_player_tick(p, now + (long long)(i * frame + 1), 1);
 		if (av_diag > 1 && (p->root->cur != lc || p->root->playing != lp)) fprintf(stderr, "root: tick %d frame %d playing %d\n", i, p->root->cur, p->root->playing), lc = p->root->cur, lp = p->root->playing;
 	}

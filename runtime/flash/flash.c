@@ -888,6 +888,7 @@ typedef struct {
 	int id;
 	FlShape **glyphs;
 	int n;
+	float em;
 } FlFont;
 
 typedef struct {
@@ -1654,6 +1655,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 		unsigned *offs;
 		size_t table;
 		memset(&f, 0, sizeof f);
+		f.em = type == 75 ? 20480.0f : 1024.0f;
 		f.id = (int)rd_u16(r);
 		wide = (int)(rd_u8(r) >> 3 & 1);
 		rd_u8(r);
@@ -2486,8 +2488,8 @@ static void inst_draw(FlInst *i, FlCtx x) {
 		for (int r = 0; r < ch->nrecs; r++) {
 			FlTextRec *rec = &ch->recs[r];
 			FlFont *font = movie_font(x.movie, rec->fontId);
-			float scale = (float)(rec->height / 1024.0);
 			if (!font) continue;
+			float scale = (float)(rec->height / (font->em > 0 ? font->em : 1024.0));
 			if (rec->hasX) penx = rec->x;
 			if (rec->hasY) peny = rec->y;
 			x.glyphColor = rec->color;
@@ -2705,10 +2707,12 @@ static FlClip *clip_hit(FlClip *c, FlMat m, float px, float py) {
 		if (k < 0) return NULL;
 		ri = (FlInst *)b->recInst[k];
 		if (!b->ch->brecs[k].m.ident) fm_concat(&rm, &b->ch->brecs[k].m);
+		if (rm.a * rm.d - rm.b * rm.c > -1e-9f && rm.a * rm.d - rm.b * rm.c < 1e-9f) return NULL;
 		inv = fm_inverse(&rm);
 		fm_apply(&inv, px, py, &lx, &ly);
 		if (ri->ch->type == FLC_SHAPE && ri->ch->shape) {
 			FlShape *s = ri->ch->shape;
+			if (av_diag > 2) fprintf(stderr, "btn %s l=%g,%g b=%g,%g,%g,%g rec=%g,%g,%g,%g,%g,%g m=%g,%g,%g,%g,%g,%g\n", c->name ? c->name : "-", lx, ly, s->bx, s->by, s->bw, s->bh, b->ch->brecs[k].m.a, b->ch->brecs[k].m.b, b->ch->brecs[k].m.c, b->ch->brecs[k].m.d, b->ch->brecs[k].m.tx, b->ch->brecs[k].m.ty, m.a, m.b, m.c, m.d, m.tx, m.ty);
 			if (lx >= s->bx && lx < s->bx + s->bw && ly >= s->by && ly < s->by + s->bh) return c;
 		}
 		return NULL;
@@ -2723,6 +2727,7 @@ static FlClip *clip_hit(FlClip *c, FlMat m, float px, float py) {
 		float x0, y0, x1, y1, lx, ly;
 		FlMat inv = fm_inverse(&m);
 		fm_apply(&inv, px, py, &lx, &ly);
+		if (av_diag > 2) { int ok = clip_local_bounds(c, &x0, &y0, &x1, &y1); fprintf(stderr, "hit? %s ok=%d l=%g,%g b=%g,%g,%g,%g\n", c->name ? c->name : "-", ok, lx, ly, x0, y0, x1, y1); }
 		if (clip_local_bounds(c, &x0, &y0, &x1, &y1) && lx >= x0 && lx < x1 && ly >= y0 && ly < y1) return c;
 	}
 	return NULL;
@@ -2846,6 +2851,7 @@ static void flash_player_mouse(FlPlayer *p, int kind, int x, int y) {
 	FlMat inv = fm_inverse(&p->map);
 	fm_apply(&inv, (float)x, (float)y, &p->mx, &p->my);
 	p->root->under = clip_hit(p->root, p->map, (float)x, (float)y);
+	if (av_diag > 1) fprintf(stderr, "mouse kind=%d x=%d y=%d under=%s char=%d\n", kind, x, y, p->root->under && p->root->under->name ? p->root->under->name : "-", p->root->under ? p->root->under->charId : -1);
 	if (kind == 1) {
 		p->root->mdown = 1;
 		p->pressed = p->root->under;

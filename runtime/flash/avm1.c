@@ -340,6 +340,9 @@ static void av_free_all(FlPlayer *p) {
 	for (int i = 0; i < p->njobs; i++) free(p->jobs[i].event);
 }
 
+static void av_set_member(FlPlayer *p, AvVal obj, const char *name, AvVal v);
+static FlClip *av_init_clip;
+static AvObj *av_init_obj;
 /* a clip's object, made when a script first reaches the clip */
 static AvObj *av_clip_obj(FlClip *c) {
 	FlPlayer *p;
@@ -352,6 +355,7 @@ static AvObj *av_clip_obj(FlClip *c) {
 	o->clip = c;
 	o->proto = p->movieClipProto;
 	c->obj = o;
+	if (c == av_init_clip && av_init_obj) for (int i = 0; i < av_init_obj->np; i++) av_set_member(p, av_obj(o), av_init_obj->p[i].name, av_init_obj->p[i].v);
 	{
 		/* a class registered for the clip's character (registerClass): its prototype, and its constructor runs on the clip */
 		FlChar *ch = clip_char(c);
@@ -846,6 +850,20 @@ static int av_builtin_member(FlPlayer *p, AvObj *o, const char *name, AvVal *out
 	return 0;
 }
 
+static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int depth);
+static int av_accessor(FlPlayer *p, AvObj *o, const char *prefix, const char *name, AvVal *args, int n, AvVal *out) {
+	char key[160];
+	snprintf(key, sizeof key, "%s%s", prefix, name);
+	for (AvObj *q = o; q; q = q->proto) {
+		AvProp *pr = av_find(q, key);
+		if (pr && pr->v.t == AV_OBJ && pr->v.o->kind == AVK_FUNC) {
+			*out = av_call(p, pr->v, av_obj(o), args, n, 1);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 	AvObj *o;
 	AvProp *pr;
@@ -879,6 +897,7 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 		/* the class a clip is of (registerClass, or __proto__ a script set) */
 		for (AvObj *q = o->proto; q; q = q->proto)
 			if ((pr = av_find(q, name)) != NULL) return av_copy(pr->v);
+		if (av_accessor(p, o, "__get__", name, NULL, 0, &out)) return out;
 		return av_undef();
 	}
 	if ((pr = av_find(o, name)) != NULL) return av_copy(pr->v);
@@ -887,6 +906,7 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 	if (av_builtin_member(p, o, name, &out)) return out;
 	for (AvObj *q = o->proto; q; q = q->proto)
 		if ((pr = av_find(q, name)) != NULL) return av_copy(pr->v);
+	if (av_accessor(p, o, "__get__", name, NULL, 0, &out)) return out;
 	return av_undef();
 }
 
@@ -927,6 +947,10 @@ static void av_set_member(FlPlayer *p, AvVal obj, const char *name, AvVal v) {
 			AvProp *len = av_find(o, "length");
 			if (!len || av_toint(p, len->v) <= i) av_set_prop(o, "length", av_num((double)i + 1));
 		}
+	}
+	if (!av_find(o, name)) {
+		AvVal ign;
+		if (av_accessor(p, o, "__set__", name, &v, 1, &ign)) { av_drop(&ign); return; }
 	}
 	av_set_prop(o, name, v);
 }
@@ -1064,9 +1088,12 @@ static void av_run_queue(FlPlayer *p) {
 			free(j.event);
 		} else if (j.target) {
 			if (av_diag > 1) fprintf(stderr, "avm1: job len=%d\n", j.code.len);
+			if (getenv("FLASH_TRACE_JOB")) av_trace_on = atoi(getenv("FLASH_TRACE_JOB")) == j.code.len;
 			av_in_lead = j.code.lead;
 				AvVal r = av_exec(p, j.target, j.code.code, j.code.avail ? j.code.avail : j.code.len, NULL, NULL, 0, 0);
 			av_drop(&r);
+			if (getenv("FLASH_TRACE_JOB")) av_trace_on = 0;
+			if (getenv("FLASH_WATCH")) { static int had; AvProp *w = av_find(p->global, "World"), *in = w && w->v.t == AV_OBJ ? av_find(w->v.o, "Init") : NULL, *cs = in && in->v.t == AV_OBJ ? av_find(in->v.o, "CWorld_Init_CollisionSolid") : NULL; int now = cs != NULL; if (now != had) fprintf(stderr, "WATCH after job len=%d present=%d worldKind=%d\n", j.code.len, now, w && w->v.t == AV_OBJ ? w->v.o->kind : -1); had = now; }
 		}
 		if (p->throwing) {
 			/* nothing caught it */
@@ -1335,7 +1362,10 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 			k->m = c->m;
 			k->cx = c->cx;
 			clip_set_char(k, c->charId);
-		} else if (attach) clip_set_char(k, ch->id);
+		} else if (attach) {
+			av_init_clip = k, av_init_obj = n > 3 && args[3].t == AV_OBJ ? args[3].o : NULL;
+			clip_set_char(k, ch->id);
+		}
 		else if (name[6] == 'T' || name[6] == 't') {
 			/* a text field: a character of its own with the size the script gave, text from the clip's text */
 			FlChar *tc = (FlChar *)calloc(1, sizeof *tc);
@@ -1367,6 +1397,7 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 			/* attachMovie(id, name, depth, init): the init object's members */
 			AvVal init = attach && n > 3 ? args[3] : av_undef();
 			AvObj *ko = av_clip_obj(k);
+			av_init_clip = NULL, av_init_obj = NULL;
 			if (init.t == AV_OBJ)
 				for (int i = 0; i < init.o->np; i++) av_set_member(p, av_obj(ko), init.o->p[i].name, init.o->p[i].v);
 			*ret = av_obj(ko);
@@ -2079,6 +2110,7 @@ static AvVal av_call_method(FlPlayer *p, AvVal obj, const char *name, AvVal *arg
 		if (o->kind == AVK_NATIVE && !_stricmp(o->native, "Object") && !_stricmp(name, "registerClass") && n > 1) {
 			/* Object.registerClass(linkage, Class): clips of the exported character are of the class */
 			char *link = av_tostr(p, args[0]);
+			if (av_diag > 1 && args[1].t == AV_UNDEF) { AvProp *w = av_find(p->global, "World"); AvProp *in = w && w->v.t == AV_OBJ ? av_find(w->v.o, "Init") : NULL; if (in && in->v.t == AV_OBJ) for (int q = 0; q < in->v.o->np; q++) fprintf(stderr, "World.Init has %s\n", in->v.o->p[q].name); }
 			if (av_diag > 1) fprintf(stderr, "registerClass %s found=%d type=%d\n", link, movie_exported(p->movie, link) != NULL, args[1].t);
 			FlChar *ch = movie_exported(p->movie, link);
 			if (ch) av_set_prop(p->global, link, args[1]), free(ch->className), ch->className = gui_strdup(link);
