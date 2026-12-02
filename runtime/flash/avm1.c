@@ -1373,7 +1373,7 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 		FlChar *ch = NULL;
 		char *cname = av_tostr(p, nm);
 		int depth = av_toint(p, dv) + 16384;
-		if (!list || depth < 0 || depth > 0x4E1F) {
+		if (!list || depth < 0 || depth > 0x1FFFF) {
 			free(cname);
 			return 1;
 		}
@@ -1457,7 +1457,7 @@ static int av_clip_method(FlPlayer *p, FlClip *c, const char *name, AvVal *args,
 		if (!par) return 1;
 		if (a0.t == AV_OBJ && a0.o->kind == AVK_CLIP && a0.o->clip && a0.o->clip->parent == par) to = a0.o->clip->depth;
 		else if (a0.t != AV_UNDEF) to = av_toint(p, a0) + 16384;
-		if (to >= 0 && to <= 0x4E1F && to != c->depth) {
+		if (to >= 0 && to <= 0x1FFFF && to != c->depth) {
 			FlClip *other;
 			int from = c->depth;
 			list_at(par, to, 0);
@@ -1962,6 +1962,31 @@ static int av_bitmap_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args
 			fl_draw_clip_to_image(args[0].o->clip, im, m, p->movie);
 			if (getenv("FLASH_DRAWDBG")) { long cnt = 0; for (long q = 0; q < (long)im->w * im->h; q++) cnt += im->px[q] >> 24 != 0; FlClip *dc = args[0].o->clip; fprintf(stderr, "DRAW %dx%d opaque=%ld children=%d vis=%d m=%g,%g,%g,%g,%g,%g%c", im->w, im->h, cnt, dc->nlist, dc->visible, m.a, m.b, m.c, m.d, m.tx, m.ty, 10); }
 		}
+	} else if (!_stricmp(name, "applyFilter") && n > 3 && args[3].t == AV_OBJ) {
+		FlImg *src = av_bmp_of(args[0]);
+		AvProp *fk = av_find(args[3].o, "filterKind");
+		if (src && fk && fk->v.t == AV_STR && !_stricmp(fk->v.s, "GlowFilter")) {
+			int sx = av_member_int(p, args[1], "x"), sy = av_member_int(p, args[1], "y"), sw = av_member_int(p, args[1], "width"), sh = av_member_int(p, args[1], "height"), dx = av_member_int(p, args[2], "x"), dy = av_member_int(p, args[2], "y");
+			unsigned col = (unsigned)av_toint(p, av_get_member(p, args[3], "color"));
+			double ga = av_tonum(p, av_get_member(p, args[3], "alpha")), st = av_tonum(p, av_get_member(p, args[3], "strength"));
+			int rx = (int)(av_tonum(p, av_get_member(p, args[3], "blurX")) / 2 + 0.5), ry = (int)(av_tonum(p, av_get_member(p, args[3], "blurY")) / 2 + 0.5);
+			size_t cnt = (size_t)(sw > 0 ? sw : 0) * (sh > 0 ? sh : 0);
+			float *a0 = (float *)calloc(cnt + 1, sizeof(float)), *a1 = (float *)calloc(cnt + 1, sizeof(float));
+			unsigned *snap = (unsigned *)malloc(cnt * 4 + 4);
+			for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) { int X = sx + x, Y = sy + y; unsigned v = X >= 0 && Y >= 0 && X < src->w && Y < src->h ? src->px[(size_t)Y * src->w + X] : 0; snap[(size_t)y * sw + x] = v; a0[(size_t)y * sw + x] = (v >> 24) / 255.0f; }
+			for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) { float t = 0; for (int k = -rx; k <= rx; k++) { int xx = x + k; if (xx >= 0 && xx < sw) t += a0[(size_t)y * sw + xx]; } a1[(size_t)y * sw + x] = t / (2 * rx + 1); }
+			for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) { float t = 0; for (int k = -ry; k <= ry; k++) { int yy = y + k; if (yy >= 0 && yy < sh) t += a1[(size_t)yy * sw + x]; } a0[(size_t)y * sw + x] = t / (2 * ry + 1); }
+			for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+				int DX = dx + x, DY = dy + y;
+				double ea = a0[(size_t)y * sw + x] * st * ga;
+				unsigned g, v = snap[(size_t)y * sw + x];
+				if (DX < 0 || DY < 0 || DX >= im->w || DY >= im->h) continue;
+				ea = ea > 1 ? 1 : ea;
+				g = ((unsigned)(ea * 255) << 24) | (col & 0xFFFFFF);
+				im->px[(size_t)DY * im->w + DX] = av_over(g, v);
+			}
+			free(a0), free(a1), free(snap);
+		}
 	} else if (!_stricmp(name, "clone")) {
 		*ret = av_bmp_new(p, im->w, im->h, o->bmpAlpha, 0);
 		memcpy(ret->o->bmp->px, im->px, (size_t)im->w * im->h * 4);
@@ -2364,6 +2389,15 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 			for (int k = 0; k < 6 && shapes[s].keys[k]; k++) av_set_prop(o, shapes[s].keys[k], av_num(k < n && args[k].t != AV_UNDEF ? av_tonum(p, args[k]) : shapes[s].def[k]));
 			return av_obj(o);
 		}
+	}
+	if (!_stricmp(name, "GlowFilter") || !_stricmp(name, "DropShadowFilter") || !_stricmp(name, "BlurFilter")) {
+		static const char *gk[6] = {"color", "alpha", "blurX", "blurY", "strength", "quality"};
+		static const double gd[6] = {16711680, 1, 6, 6, 2, 1};
+		o = av_new(p, AVK_OBJECT);
+		o->proto = p->objectProto;
+		av_set_prop(o, "filterKind", av_str(name));
+		for (int q = 0; q < 6; q++) av_set_prop(o, gk[q], av_num(q < n && args[q].t != AV_UNDEF ? av_tonum(p, args[q]) : gd[q]));
+		return av_obj(o);
 	}
 	if (!_stricmp(name, "BitmapData")) return av_bmp_new(p, n > 0 ? av_toint(p, args[0]) : 1, n > 1 ? av_toint(p, args[1]) : 1, n > 2 ? av_tobool(p, args[2]) : 1, n > 3 ? (unsigned)(long long)av_tonum(p, args[3]) : 0xFFFFFFFFu);
 	if (!_stricmp(name, "NetConnection")) return av_obj(av_new(p, AVK_NETCONN));

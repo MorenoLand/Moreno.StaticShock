@@ -1918,7 +1918,7 @@ static void clip_free(FlClip *c) {
 }
 
 static FlClip *list_at(FlClip *c, int depth, int create) {
-	if ((unsigned)depth > 0x4E1F || (!create && depth >= c->nlist)) return NULL;
+	if ((unsigned)depth > 0x1FFFF || (!create && depth >= c->nlist)) return NULL;
 	if (depth >= c->nlist) {
 		c->list = (FlClip **)realloc(c->list, (size_t)(depth + 1) * sizeof(FlClip *));
 		memset(c->list + c->nlist, 0, (size_t)(depth + 1 - c->nlist) * sizeof(FlClip *));
@@ -2141,7 +2141,7 @@ static void clip_rewind(FlClip *c, int frame, int raise) {
 		for (int i = 0; i < m->frames[f].ntags; i++) {
 			FlTag *t = &m->frames[f].tags[i];
 			FlPlaced *e;
-			if ((t->kind != 1 && t->kind != 2) || t->depth < 0 || t->depth > 0x4E1F) continue;
+			if ((t->kind != 1 && t->kind != 2) || t->depth < 0 || t->depth > 0x1FFFF) continue;
 			if (t->depth >= ns) {
 				s = (FlPlaced *)realloc(s, (size_t)(t->depth + 1) * sizeof(FlPlaced));
 				memset(s + ns, 0, (size_t)(t->depth + 1 - ns) * sizeof(FlPlaced));
