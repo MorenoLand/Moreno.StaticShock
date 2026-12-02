@@ -1843,6 +1843,9 @@ struct FlClip {
 	int nlist;
 	FlRgba bg;
 	int cur, playing, looping, visible, stopPending;
+	int fOn, fHide;
+	float fDist, fAngle, fAlpha, fBlurX, fBlurY, fStr;
+	unsigned fColor;
 	char *name;
 	int root;
 	FlClip *under; /* the root's: the button clip under the mouse, and the button held */
@@ -2636,8 +2639,44 @@ static void inst_draw(FlInst *i, FlCtx x) {
 	}
 }
 
+static void clip_render(FlClip *c, FlCtx x);
+static void clip_render_shadow(FlClip *c, FlCtx x) {
+	Canvas tcv = *x.cv;
+	FlCtx tx = x;
+	size_t n = (size_t)x.cv->w * x.cv->h;
+	int rx = (int)(c->fBlurX / 2 + 0.5f), ry = (int)(c->fBlurY / 2 + 0.5f), ox = (int)(c->fDist * cosf(c->fAngle * 3.14159265f / 180) + (c->fDist < 0 ? -0.5f : 0.5f)), oy = (int)(c->fDist * sinf(c->fAngle * 3.14159265f / 180) + (c->fDist < 0 ? -0.5f : 0.5f));
+	float *a0 = (float *)calloc(n + 1, sizeof(float)), *a1 = (float *)calloc(n + 1, sizeof(float));
+	tcv.px = (unsigned *)calloc(n + 1, 4);
+	tx.cv = &tcv, tx.mask = NULL;
+	c->fOn = 0;
+	clip_render(c, tx);
+	c->fOn = 1;
+	for (size_t i = 0; i < n; i++) a0[i] = (tcv.px[i] >> 24) / 255.0f;
+	for (int y = 0; y < x.cv->h; y++)
+		for (int px = 0; px < x.cv->w; px++) {
+			float t = 0;
+			for (int k = -rx; k <= rx; k++) if (px + k >= 0 && px + k < x.cv->w) t += a0[(size_t)y * x.cv->w + px + k];
+			a1[(size_t)y * x.cv->w + px] = t / (2 * rx + 1);
+		}
+	for (int y = 0; y < x.cv->h; y++)
+		for (int px = 0; px < x.cv->w; px++) {
+			float t = 0;
+			int sx = px - ox, sy = y - oy;
+			for (int k = -ry; k <= ry; k++) if (sy + k >= 0 && sy + k < x.cv->h && sx >= 0 && sx < x.cv->w) t += a1[(size_t)(sy + k) * x.cv->w + sx];
+			t = t / (2 * ry + 1) * c->fStr * c->fAlpha;
+			if (t > 0 && (!x.mask || x.mask[(size_t)y * x.cv->w + px])) {
+				size_t i = (size_t)y * x.cv->w + px;
+				x.cv->px[i] = blend(x.cv->px[i], ((unsigned)((t > 1 ? 1 : t) * 255) << 24) | (c->fColor & 0xFFFFFF));
+			}
+		}
+	if (!c->fHide)
+		for (size_t i = 0; i < n; i++) if (tcv.px[i] >> 24 && (!x.mask || x.mask[i])) x.cv->px[i] = blend(x.cv->px[i], tcv.px[i]);
+	free(a0), free(a1), free(tcv.px);
+}
+
 static void clip_render(FlClip *c, FlCtx x) {
 	if (!c->visible) return;
+	if (c->fOn && !x.maskOut) return clip_render_shadow(c, x);
 	if (!c->cx.ident) fx_concat(&x.cx, &c->cx);
 	if (!c->m.ident) fm_concat(&x.m, &c->m);
 	/* fonts and bitmaps are looked up in the timeline's movie and the ones it is in */

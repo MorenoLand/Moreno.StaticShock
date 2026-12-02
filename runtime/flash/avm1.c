@@ -938,6 +938,8 @@ static AvVal av_get_member(FlPlayer *p, AvVal obj, const char *name) {
 	return av_undef();
 }
 
+static int av_arr_len(FlPlayer *p, AvObj *a);
+static AvVal av_arr_get(AvObj *a, int i);
 static void av_set_member(FlPlayer *p, AvVal obj, const char *name, AvVal v) {
 	AvObj *o;
 	if (obj.t != AV_OBJ) return;
@@ -949,6 +951,20 @@ static void av_set_member(FlPlayer *p, AvVal obj, const char *name, AvVal v) {
 	if (o->kind == AVK_CLIP) {
 		int idx;
 		if (!o->clip) return;
+		if (!_stricmp(name, "filters")) {
+			FlClip *fc = o->clip;
+			fc->fOn = 0;
+			for (int q = 0; v.t == AV_OBJ && q < av_arr_len(p, v.o); q++) {
+				AvVal fv = av_arr_get(v.o, q), fk = fv.t == AV_OBJ ? av_get_member(p, fv, "filterKind") : av_undef();
+				if (fk.t != AV_STR || _stricmp(fk.s, "DropShadowFilter")) continue;
+				fc->fOn = 1, fc->fHide = av_tobool(p, av_get_member(p, fv, "hideObject"));
+				fc->fDist = (float)av_tonum(p, av_get_member(p, fv, "distance")), fc->fAngle = (float)av_tonum(p, av_get_member(p, fv, "angle")), fc->fAlpha = (float)av_tonum(p, av_get_member(p, fv, "alpha"));
+				fc->fBlurX = (float)av_tonum(p, av_get_member(p, fv, "blurX")), fc->fBlurY = (float)av_tonum(p, av_get_member(p, fv, "blurY")), fc->fStr = (float)av_tonum(p, av_get_member(p, fv, "strength"));
+				fc->fColor = (unsigned)av_toint(p, av_get_member(p, fv, "color"));
+				break;
+			}
+			return;
+		}
 		if ((idx = av_prop_index(name)) >= 0) {
 			av_set_clip_prop(p, o->clip, idx, v);
 			return;
@@ -2422,12 +2438,13 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 		}
 	}
 	if (!_stricmp(name, "GlowFilter") || !_stricmp(name, "DropShadowFilter") || !_stricmp(name, "BlurFilter")) {
-		static const char *gk[6] = {"color", "alpha", "blurX", "blurY", "strength", "quality"};
-		static const double gd[6] = {16711680, 1, 6, 6, 2, 1};
+		static const char *gk[6] = {"color", "alpha", "blurX", "blurY", "strength", "quality"}, *dk[11] = {"distance", "angle", "color", "alpha", "blurX", "blurY", "strength", "quality", "inner", "knockout", "hideObject"};
+		static const double gd[6] = {16711680, 1, 6, 6, 2, 1}, dd[11] = {4, 45, 0, 1, 4, 4, 1, 1, 0, 0, 0};
+		int shadow = !_stricmp(name, "DropShadowFilter");
 		o = av_new(p, AVK_OBJECT);
 		o->proto = p->objectProto;
 		av_set_prop(o, "filterKind", av_str(name));
-		for (int q = 0; q < 6; q++) av_set_prop(o, gk[q], av_num(q < n && args[q].t != AV_UNDEF ? av_tonum(p, args[q]) : gd[q]));
+		for (int q = 0; q < (shadow ? 11 : 6); q++) av_set_prop(o, shadow ? dk[q] : gk[q], av_num(q < n && args[q].t != AV_UNDEF ? av_tonum(p, args[q]) : shadow ? dd[q] : gd[q]));
 		return av_obj(o);
 	}
 	if (!_stricmp(name, "BitmapData")) return av_bmp_new(p, n > 0 ? av_toint(p, args[0]) : 1, n > 1 ? av_toint(p, args[1]) : 1, n > 2 ? av_tobool(p, args[2]) : 1, n > 3 ? (unsigned)(long long)av_tonum(p, args[3]) : 0xFFFFFFFFu);
