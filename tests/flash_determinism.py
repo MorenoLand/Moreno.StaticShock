@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def run(exe, swf, ticks, inputs, png):
     env = dict(os.environ, FLASH_INPUT=inputs)
-    out = subprocess.run([str(exe), str(swf), str(ticks), "--png", str(png)], capture_output=True, text=True, env=env, timeout=1800).stderr
+    out = subprocess.run([str(Path(exe).resolve()), str(Path(swf).resolve()), str(ticks), "--png", str(Path(png).resolve())], capture_output=True, text=True, env=env, timeout=1800).stderr
     m = re.search(r"fnv1a=([0-9a-f]+)", out)
     return m.group(1) if m else None
 

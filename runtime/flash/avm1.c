@@ -2137,6 +2137,11 @@ static AvVal av_call_method(FlPlayer *p, AvVal obj, const char *name, AvVal *arg
 		if (o->kind == AVK_SOUND && av_sound_method(p, o, name, args, n, &ret)) return ret;
 		if (o->kind == AVK_XML && av_xml_method(p, o, name, args, n, &ret)) return ret;
 		if (o->kind == AVK_NETCONN && !_stricmp(name, "connect")) return av_bool(1);
+		if (o->kind == AVK_OBJECT && av_find(o, "__native")) {
+			if (!_stricmp(name, "connect") || !_stricmp(name, "send")) return av_bool(1);
+			if (!_stricmp(name, "close") || !_stricmp(name, "allowDomain") || !_stricmp(name, "allowInsecureDomain") || !_stricmp(name, "hideBuiltInItems")) return av_undef();
+			if (!_stricmp(name, "domain")) return av_str("localhost");
+		}
 		if (o->kind == AVK_NETSTREAM) {
 			if (!_stricmp(name, "play") && n > 0) {
 				char *url = av_tostr(p, args[0]);
@@ -2436,6 +2441,12 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 			for (int k = 0; k < 8 && shapes[s].keys[k]; k++) av_set_prop(o, shapes[s].keys[k], av_num(k < n && args[k].t != AV_UNDEF ? av_tonum(p, args[k]) : shapes[s].def[k]));
 			return av_obj(o);
 		}
+	}
+	if (!_stricmp(name, "LocalConnection") || !_stricmp(name, "ContextMenu")) {
+		o = av_new(p, AVK_OBJECT);
+		o->proto = p->objectProto;
+		av_set_prop(o, "__native", av_str(name));
+		return av_obj(o);
 	}
 	if (!_stricmp(name, "GlowFilter") || !_stricmp(name, "DropShadowFilter") || !_stricmp(name, "BlurFilter")) {
 		static const char *gk[6] = {"color", "alpha", "blurX", "blurY", "strength", "quality"}, *dk[11] = {"distance", "angle", "color", "alpha", "blurX", "blurY", "strength", "quality", "inner", "knockout", "hideObject"};
