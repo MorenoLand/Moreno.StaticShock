@@ -272,37 +272,6 @@ typedef struct {
 	unsigned *px;
 } FlImg;
 
-static FILE *fl_rip_out;
-
-static unsigned long long fl_hash(unsigned long long h, const unsigned char *p, size_t n) {
-	for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ULL;
-	return h;
-}
-
-#ifdef FL_RIPPED_C
-#include FL_RIPPED_C
-static FlImg *fl_rip_get(unsigned long long h) {
-	for (int i = 0; i < fl_nrip; i++)
-		if (fl_rip[i].h == h) {
-			FlImg *img = (FlImg *)malloc(sizeof *img);
-			img->w = fl_rip[i].w, img->h = fl_rip[i].ht;
-			img->px = (unsigned *)malloc((size_t)img->w * img->h * 4);
-			memcpy(img->px, fl_rip[i].px, (size_t)img->w * img->h * 4);
-			return img;
-		}
-	return NULL;
-}
-#else
-static FlImg *fl_rip_get(unsigned long long h) {
-	return NULL;
-}
-#endif
-
-static FlImg *fl_rip_put(unsigned long long h, FlImg *img) {
-	if (fl_rip_out && img) fwrite(&h, 8, 1, fl_rip_out), fwrite(&img->w, 4, 1, fl_rip_out), fwrite(&img->h, 4, 1, fl_rip_out), fwrite(img->px, 4, (size_t)img->w * img->h, fl_rip_out);
-	return img;
-}
-
 static void img_free(FlImg *g) {
 	if (g) free(g->px);
 	free(g);
@@ -1233,8 +1202,6 @@ static FlImg *jpeg_decode(const unsigned char *tables, size_t tlen, const unsign
 	size_t len = 2;
 	GuiImage *g;
 	FlImg *img = NULL;
-	unsigned long long key = fl_hash(fl_hash(14695981039346656037ULL, tables, tables ? tlen : 0), d, n);
-	if ((img = fl_rip_get(key))) return free(buf), img;
 	buf[0] = 0xFF;
 	buf[1] = 0xD8;
 	for (size_t q = 0; tables && q + 1 < n; q++) if (d[q] == 0xFF && d[q + 1] == 0xDB) tables = NULL;
@@ -1254,7 +1221,7 @@ static FlImg *jpeg_decode(const unsigned char *tables, size_t tlen, const unsign
 		for (int k = 0; k < img->w * img->h; k++) img->px[k] |= 0xFF000000u;
 		free(g);
 	}
-	return fl_rip_put(key, img);
+	return img;
 }
 
 static void movie_add_bitmap(FlMovie *m, int id, FlImg *img) {
@@ -1417,10 +1384,7 @@ static void rd_lossless(FlMovie *m, FlRd *r, size_t end, int alpha) {
 	unsigned char *raw;
 	FlImg *img;
 	if (format == 3) ncolors = (int)rd_u8(r) + 1;
-	unsigned long long key;
 	if (w <= 0 || h <= 0 || r->pos >= end) return;
-	key = fl_hash(14695981039346656037ULL ^ ((unsigned long long)format << 40 | (unsigned long long)alpha << 32 | (unsigned long long)w << 16 | (unsigned long long)h), r->p + r->pos, end - r->pos);
-	if ((img = fl_rip_get(key))) return movie_add_bitmap(m, id, img);
 	pitch = format == 3 ? ((size_t)w + 3) & ~(size_t)3 : format == 4 ? ((size_t)w * 2 + 3) & ~(size_t)3 : (size_t)w * 4;
 	want = (size_t)ncolors * (alpha ? 4 : 3) + pitch * h;
 	raw = (unsigned char *)calloc(want ? want : 1, 1);
@@ -1457,7 +1421,7 @@ static void rd_lossless(FlMovie *m, FlRd *r, size_t end, int alpha) {
 			img->px[(size_t)y * w + x] = a << 24 | cr << 16 | cg << 8 | cb;
 		}
 	free(raw);
-	movie_add_bitmap(m, id, fl_rip_put(key, img));
+	movie_add_bitmap(m, id, img);
 }
 
 static int movie_read_tag(FlMovie *m, FlRd *r) {
@@ -1801,6 +1765,11 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 	return 1;
 }
 
+#include "snap.c"
+#ifdef FL_SNAP_C
+#include FL_SNAP_C
+#endif
+
 static FlMovie *movie_load(const unsigned char *data, size_t n) {
 	FlMovie *m;
 	FlRd r;
@@ -1838,8 +1807,19 @@ static FlMovie *movie_load(const unsigned char *data, size_t n) {
 	rd_rect(&r, &m->fx, &m->fy, &m->fw, &m->fh);
 	m->rate = (float)(rd_u16(&r) / 256.0);
 	movie_set_frames(m, rd_u16(&r));
+#ifdef FL_SNAP_C
+	{
+		FlMovie *s;
+		sn_in = (const unsigned char *)fl_snap, sn_rd = 1, sn_stream = body;
+		s = sn_movie(NULL, NULL);
+		s->stream = body;
+		free(m);
+		return s;
+	}
+#endif
 	while (movie_read_tag(m, &r)) {
 	}
+	if (sn_out) sn_movie(m, NULL), fclose(sn_out), sn_out = NULL;
 	return m;
 }
 

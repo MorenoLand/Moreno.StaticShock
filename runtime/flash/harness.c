@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
 	buf = (unsigned char *)malloc(n);
 	if (fread(buf, 1, n, f) != (size_t)n) return fprintf(stderr, "read failed\n"), 2;
 	fclose(f);
-	fl_rip_out = getenv("FLASH_RIP") ? fopen(getenv("FLASH_RIP"), "wb") : NULL;
+	sn_out = getenv("FLASH_SNAP") ? fopen(getenv("FLASH_SNAP"), "wb") : NULL;
 	av_diag = getenv("FLASH_DIAG") ? atoi(getenv("FLASH_DIAG")) : 0;
 	av_epoch = getenv("FLASH_EPOCH_MS") ? atof(getenv("FLASH_EPOCH_MS")) : 1700000000000.0;
 	if (!(p = flash_player_open(buf, (size_t)n, argv[1], now))) return fprintf(stderr, "movie_load failed\n"), 1;
