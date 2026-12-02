@@ -1852,6 +1852,7 @@ static int av_string_method(FlPlayer *p, const char *s, const char *name, AvVal 
 }
 
 static double av_epoch, av_sim_ms;
+static int av_nstreams;
 static double av_now_ms(void) {
 	FILETIME ft;
 	ULARGE_INTEGER u;
@@ -2493,7 +2494,7 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 	}
 	if (!_stricmp(name, "BitmapData")) return av_bmp_new(p, n > 0 ? av_toint(p, args[0]) : 1, n > 1 ? av_toint(p, args[1]) : 1, n > 2 ? av_tobool(p, args[2]) : 1, n > 3 ? (unsigned)(long long)av_tonum(p, args[3]) : 0xFFFFFFFFu);
 	if (!_stricmp(name, "NetConnection")) return av_obj(av_new(p, AVK_NETCONN));
-	if (!_stricmp(name, "NetStream")) return av_obj(av_new(p, AVK_NETSTREAM));
+	if (!_stricmp(name, "NetStream")) return av_nstreams++, av_obj(av_new(p, AVK_NETSTREAM));
 	if (!_stricmp(name, "LoadVars")) return av_obj(av_new(p, AVK_LOADVARS));
 	if (!_stricmp(name, "XML")) {
 		o = av_new(p, AVK_XML);

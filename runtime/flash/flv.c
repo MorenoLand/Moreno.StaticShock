@@ -161,6 +161,7 @@ static void flv_tick(FlStream *s, long long now, long long step) {
 
 /* every NetStream of the player */
 static void flv_tick_all(FlPlayer *p, long long step) {
+	if (!av_nstreams) return;
 	for (AvObj *o = p->objs; o; o = o->next)
 		if (o->kind == AVK_NETSTREAM && o->stream) flv_tick(o->stream, p->now, step);
 }
