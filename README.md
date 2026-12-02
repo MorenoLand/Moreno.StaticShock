@@ -210,7 +210,7 @@ Next, in order:
 3. Reduce `.text` (about 25 MB of lifted code at `-O1`).
 4. Check gameplay (HUD, frame rate) on the shipped exe with sound.
 5. Level-select image difference against the reference capture was 6.28 mean (target under 5), measured with glyph antialiasing (`fl_aa`), which is off by default.
-6. Done: unreachable AVM1 objects are collected between ticks (`runtime/flash/gc.c`). Objects holding bitmaps, streams, sounds or clips are always kept.
+6. Unreachable AVM1 objects are collected between ticks (`runtime/flash/gc.c`), but each collection pauses about 0.4 s, roughly every 200 ticks in play (heap walk 0.2 s, table, trace and sweep 0.2 s). Needs precise roots and incremental marking. Objects holding bitmaps, streams, sounds or clips are always kept.
 
 ## Community
 
