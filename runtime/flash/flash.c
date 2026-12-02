@@ -1189,6 +1189,7 @@ static FlImg *jpeg_decode(const unsigned char *tables, size_t tlen, const unsign
 	FlImg *img = NULL;
 	buf[0] = 0xFF;
 	buf[1] = 0xD8;
+	for (size_t q = 0; tables && q + 1 < n; q++) if (d[q] == 0xFF && d[q + 1] == 0xDB) tables = NULL;
 	if (tables) len += jpeg_segments(tables, tlen, buf + len, 0);
 	len += jpeg_segments(d, n, buf + len, 1);
 	if (len < 4 || buf[len - 2] != 0xFF || buf[len - 1] != 0xD9) {
@@ -2052,7 +2053,11 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 		FlClip *c = list_at(list, t->depth, 1);
 		if (!c) break;
 		if (isNew) {
+			FlMat om = c->m;
+			FlCx ocx = c->cx;
+			int keep = t->placeKind == 2 && c->charId > 0 && !c->scripted;
 			clip_reset(c);
+			if (keep) c->m = om, c->cx = ocx;
 			c->scripted = 0;
 			c->acts = t->acts;
 			c->nacts = t->nacts;
@@ -2187,11 +2192,14 @@ static void clip_rewind(FlClip *c, int frame, int raise) {
 				continue;
 			}
 			if (t->placeKind == 0 || t->placeKind == 2) {
+				FlMat om = e->m;
+				FlCx ocx = e->cx;
+				int keep = t->placeKind == 2 && e->used;
 				memset(e, 0, sizeof *e);
 				e->used = 1;
 				e->charId = t->charId;
-				e->m = fm_id();
-				e->cx = fx_id();
+				e->m = keep ? om : fm_id();
+				e->cx = keep ? ocx : fx_id();
 				e->acts = t->acts;
 				e->nacts = t->nacts;
 			} else if (!e->used) continue;
