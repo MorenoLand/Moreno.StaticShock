@@ -1951,6 +1951,14 @@ static void button_records(FlInst *b, FlMovie *movie) {
 }
 
 /* the character of a placed clip: a sprite becomes the clip's own timeline */
+static FlChar *clip_char(FlClip *c) {
+	FlChar *ch = NULL;
+	if (!c->charId) return NULL;
+	for (FlClip *q = c->parent; q && !ch; q = q->parent)
+		if (q->movie) ch = movie_char(q->movie, c->charId);
+	return ch;
+}
+
 static void clip_instantiate(FlClip *c) {
 	FlMovie *movie;
 	FlChar *ch;
@@ -1960,9 +1968,12 @@ static void clip_instantiate(FlClip *c) {
 	} else {
 		if (!c->parent) return;
 		movie = c->parent->movie;
+		for (FlClip *q = c->parent; q && !movie; q = q->parent) movie = q->movie;
 	}
 	if (!movie || c->inst || c->charId <= 0) return;
 	ch = movie_char(movie, c->charId);
+	if (!ch && clip_root(c)->movie) ch = movie_char(clip_root(c)->movie, c->charId);
+	if (getenv("FLASH_DBG") && c->charId == 195) fprintf(stderr, "inst 195 ch=%p type=%d\n", (void *)ch, ch ? ch->type : -1);
 	if (!ch) return;
 	if (ch->type == FLC_SPRITE) {
 		c->movie = ch->sprite;
