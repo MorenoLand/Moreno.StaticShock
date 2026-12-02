@@ -56,6 +56,8 @@ struct AvObj {
 	unsigned char *paramRegs; /* DefineFunction2: the register of each parameter (0: a named local) */
 	int nparams, fnRegs, fnFlags, fn2;
 	FlClip *fnTarget;
+	const char **fnPool; /* the constant pool the function was defined under */
+	int fnNPool;
 	AvObj *proto;  /* __proto__ */
 	AvObj *parent; /* an XML node's parent */
 	FlClip *colorClip; /* a Color object's clip */
@@ -112,6 +114,8 @@ struct FlPlayer {
 	int lastKeys[256], lastKey;
 };
 
+static const char **av_in_pool;
+static int av_in_npool, av_in_lead;
 static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int depth);
 static AvObj *av_fn_prototype(FlPlayer *p, AvObj *f);
 static AvObj *av_native_proto(FlPlayer *p, AvObj *o);
@@ -277,6 +281,7 @@ static AvProp *av_find(AvObj *o, const char *name) {
 
 static void av_set_prop(AvObj *o, const char *name, AvVal v) {
 	AvProp *pr = av_find(o, name);
+	if (av_diag > 4 && name[0] == 'C') fprintf(stderr, "set %s kind=%d\n", name, o->kind);
 	if (pr) {
 		av_drop(&pr->v);
 		pr->v = av_copy(v);
@@ -1051,7 +1056,8 @@ static void av_run_queue(FlPlayer *p) {
 			free(j.event);
 		} else if (j.target) {
 			if (av_diag > 1) fprintf(stderr, "avm1: job len=%d\n", j.code.len);
-			AvVal r = av_exec(p, j.target, j.code.code, j.code.len, NULL, NULL, 0, 0);
+			av_in_lead = j.code.lead;
+				AvVal r = av_exec(p, j.target, j.code.code, j.code.avail ? j.code.avail : j.code.len, NULL, NULL, 0, 0);
 			av_drop(&r);
 		}
 		if (p->throwing) {
@@ -2024,6 +2030,7 @@ static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int
 		av_set_prop(locals, "arguments", av_obj(argsObj));
 		nregs = 4;
 	}
+	av_in_pool = f->fnPool, av_in_npool = f->fnNPool;
 	r = av_exec(p, target, f->fn.code, f->fn.len, locals, regs, nregs, depth + 1);
 	for (int i = 0; i < 256; i++) av_drop(&regs[i]);
 	return r;
@@ -2270,6 +2277,7 @@ typedef struct {
 	AvStack st;
 	AvScope sc;
 	const char *pool[1024];
+	int lead;
 	int npool, steps, done;
 	AvVal regs[256], ret;
 } AvFrame;
@@ -2284,12 +2292,12 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth);
 #define ret (F->ret)
 
 static AvVal av_enum_names(FlPlayer *p, AvVal obj, AvStack *out);
-static void av_run_code_block(FlPlayer *p, FlClip *t, const unsigned char *code, int len);
+static void av_run_code_block(FlPlayer *p, FlClip *t, const FlCode *c);
 
 static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 	FlPlayer *p = F->p;
 	int ip = 0;
-	while (ip >= -(depth ? 0 : 8192) && ip < len && F->steps++ < 50000000 && !F->done && !p->throwing) {
+	while (ip >= -F->lead && ip < len && F->steps++ < 50000000 && !F->done && !p->throwing) {
 		int op = code[ip++], dl = 0;
 		const unsigned char *d = code + ip;
 		AvVal a, b;
@@ -2912,6 +2920,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 			f->fn.code = (unsigned char *)(code + ip);
 			f->fn.len = body;
 			f->fnTarget = sc.target;
+			if (npool) f->fnPool = (const char **)memcpy(malloc((size_t)npool * sizeof(char *)), pool, (size_t)npool * sizeof(char *)), f->fnNPool = npool;
 			ip += body;
 			if (*fname) av_set_var(&sc, fname, av_obj(f));
 			else st_push(&st, av_obj(f));
@@ -3092,7 +3101,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 				} else f = av_toint(p, a) - 1;
 				if (f >= 0 && f < t->movie->nframes)
 					for (int i = 0; i < t->movie->frames[f].ntags; i++)
-						if (t->movie->frames[f].tags[i].kind == 4 || t->movie->frames[f].tags[i].kind == 5) av_run_code_block(p, t, t->movie->frames[f].tags[i].code.code, t->movie->frames[f].tags[i].code.len);
+						if (t->movie->frames[f].tags[i].kind == 4 || t->movie->frames[f].tags[i].kind == 5) av_run_code_block(p, t, &t->movie->frames[f].tags[i].code);
 			}
 			av_drop(&a);
 			break;
@@ -3100,7 +3109,7 @@ static void av_run(AvFrame *F, const unsigned char *code, int len, int depth) {
 		/* flow */
 		case 0x99: /* Jump */
 			ip += (short)rd16(d);
-			if (av_diag > 3) fprintf(stderr, "jump -> %d bytes=%02x %02x %02x\n", ip, ip >= -8192 && ip < len ? code[ip] : 0, ip >= -8192 && ip + 1 < len ? code[ip + 1] : 0, ip >= -8192 && ip + 2 < len ? code[ip + 2] : 0);
+			if (av_diag > 3) fprintf(stderr, "jump -> %d bytes=%02x %02x %02x\n", ip, ip >= -F->lead && ip < len ? code[ip] : 0, ip >= -F->lead && ip + 1 < len ? code[ip + 1] : 0, ip >= -F->lead && ip + 2 < len ? code[ip + 2] : 0);
 			break;
 		case 0x9D: /* If */
 			a = st_pop(&st);
@@ -3152,6 +3161,9 @@ static AvVal av_exec(FlPlayer *p, FlClip *target, const unsigned char *code, int
 	AvVal r;
 	F->p = p;
 	F->sc.p = p;
+	if (av_in_pool) memcpy(F->pool, av_in_pool, (size_t)av_in_npool * sizeof(char *)), F->npool = av_in_npool;
+	av_in_pool = NULL, av_in_npool = 0;
+	F->lead = av_in_lead, av_in_lead = 0;
 	F->sc.target = F->sc.orig = target;
 	F->sc.locals = locals;
 	for (int i = 0; i < 256; i++) F->regs[i] = i < nregs && regsIn ? av_copy(regsIn[i]) : av_undef();
@@ -3168,8 +3180,10 @@ static AvVal av_exec(FlPlayer *p, FlClip *target, const unsigned char *code, int
 }
 
 /* a block of script on a clip, run to the end (Call, handlers) */
-static void av_run_code_block(FlPlayer *p, FlClip *t, const unsigned char *code, int len) {
-	AvVal r = av_exec(p, t, code, len, NULL, NULL, 0, 1);
+static void av_run_code_block(FlPlayer *p, FlClip *t, const FlCode *c) {
+	AvVal r;
+	av_in_lead = c->lead;
+	r = av_exec(p, t, c->code, c->avail ? c->avail : c->len, NULL, NULL, 0, 1);
 	av_drop(&r);
 }
 
@@ -3700,7 +3714,7 @@ static int av_clip_event(FlPlayer *p, FlClip *c, unsigned flag, const char *hand
 		av_drop(&fn);
 	}
 	for (int i = 0; p->evClip == c && i < c->nacts; i++)
-		if (c->acts[i].flags & flag) av_run_code_block(p, c, c->acts[i].code.code, c->acts[i].code.len);
+		if (c->acts[i].flags & flag) av_run_code_block(p, c, &c->acts[i].code);
 	if (p->throwing) {
 		p->throwing = 0;
 		av_drop(&p->thrown);
@@ -3756,7 +3770,7 @@ static AvObj *av_native(FlPlayer *p, const char *name) {
 }
 
 static void av_init_globals(FlPlayer *p) {
-	static const char *natives[] = {"Object", "Array", "Date", "Color", "Sound", "XML", "LoadVars", "NetConnection", "NetStream", "MovieClip"};
+	static const char *natives[] = {"Object", "Array", "Date", "Color", "Sound", "XML", "LoadVars", "NetConnection", "NetStream", "MovieClip", "ContextMenu", "ContextMenuItem", "BitmapData"};
 	static const struct {
 		const char *name;
 		int kind;
@@ -3778,6 +3792,20 @@ static void av_init_globals(FlPlayer *p) {
 			av_set_prop(geom, shapes[i], av_obj(n));
 		}
 		av_set_prop(fl, "geom", av_obj(geom)), av_set_prop(fl, "display", av_obj(disp)), av_set_prop(fl, "filters", av_obj(filt));
+		static const char *dshapes[] = {"BitmapData"}, *fshapes[] = {"GlowFilter", "DropShadowFilter", "BlurFilter"};
+		AvObj *sys = av_new(p, AVK_OBJECT);
+		for (size_t i = 0; i < 1; i++) {
+			AvObj *n = av_new(p, AVK_NATIVE);
+			n->native = gui_strdup(dshapes[i]);
+			av_set_prop(disp, dshapes[i], av_obj(n));
+		}
+		for (size_t i = 0; i < 3; i++) {
+			AvObj *n = av_new(p, AVK_NATIVE);
+			n->native = gui_strdup(fshapes[i]);
+			av_set_prop(filt, fshapes[i], av_obj(n));
+		}
+		av_set_prop(sys, "security", av_obj(av_new(p, AVK_OBJECT))), av_set_prop(sys, "capabilities", av_obj(av_new(p, AVK_OBJECT)));
+		av_set_prop(p->global, "System", av_obj(sys));
 		av_set_prop(p->global, "flash", av_obj(fl));
 	}
 	for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) av_set_prop(p->global, builtins[i].name, av_obj(av_new(p, builtins[i].kind)));

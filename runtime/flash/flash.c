@@ -799,15 +799,10 @@ enum { FLC_SHAPE = 1, FLC_SPRITE, FLC_TEXT, FLC_EDIT, FLC_BUTTON, FLC_VIDEO };
 typedef struct {
 	unsigned char *code;
 	int len;
+	int lead, avail;
 } FlCode;
-#define CODE_LEAD 8192
-static unsigned char *code_copy(const unsigned char *base, size_t pos, size_t n) {
-	unsigned char *b = (unsigned char *)calloc(CODE_LEAD + n + 1, 1);
-	size_t before = pos < CODE_LEAD ? pos : CODE_LEAD;
-	memcpy(b + CODE_LEAD - before, base + pos - before, before + n);
-	return b + CODE_LEAD;
-}
-#define code_free(p) free((p) ? (p) - CODE_LEAD : NULL)
+static size_t fl_stream_total;
+#define CODE_AT(c, base, pos) ((c).code = (unsigned char *)(base) + (pos), (c).lead = (int)(pos), (c).avail = (int)(fl_stream_total - (pos)))
 
 /* a button's actions and the mouse transitions (bits of cond) that run them */
 typedef struct {
@@ -910,6 +905,7 @@ typedef struct {
 } FlSound;
 
 struct FlMovie {
+	unsigned char *stream; /* the whole decompressed file: script jumps may leave their own tag */
 	FlMovie *parent;
 	int err, version, compressed;
 	float fx, fy, fw, fh, rate;
@@ -1017,8 +1013,7 @@ static void movie_add_tag(FlMovie *m, FlTag *t) {
 	FlFrame *f;
 	if (m->cur < 0) {
 		free(t->name);
-		if (t->kind != 7) code_free(t->code.code); else free(t->code.code);
-		for (int i = 0; i < t->nacts; i++) code_free(t->acts[i].code.code);
+		if (t->kind == 7) free(t->code.code);
 		free(t->acts);
 		return;
 	}
@@ -1110,7 +1105,7 @@ static void rd_actions(FlRd *r, FlMovie *m, int kind) {
 		}
 		if (ncodes < 6) codes[ncodes] = code;
 		ncodes++;
-	} while (code && r->pos < r->n);
+	} while (r->pos < r->n);
 	if (ncodes >= 6 && codes[0] == 0x96 && codes[1] == 0x1C && codes[2] == 0x96 && codes[3] == 0x1C && codes[4] == 0x96 && codes[5] == 0x52) {
 		char a[4][128], b[4][128], c[4][128];
 		int na = push_values(data[0], lens[0], a, 4), nb = push_values(data[2], lens[2], b, 4), nc = push_values(data[4], lens[4], c, 4);
@@ -1128,7 +1123,7 @@ static void rd_actions(FlRd *r, FlMovie *m, int kind) {
 		memset(&t, 0, sizeof t);
 		t.kind = kind;
 		t.code.len = (int)(end > start ? end - start : 0);
-		t.code.code = code_copy(r->p, start, (size_t)t.code.len);
+		CODE_AT(t.code, r->p, start);
 		movie_add_tag(m, &t);
 	}
 }
@@ -1288,7 +1283,7 @@ static void rd_place(FlMovie *m, FlRd *r, int ver) {
 			if (r->pos + size > r->n) size = (unsigned)(r->n - r->pos);
 			act.flags = fl;
 			act.code.len = (int)size;
-			act.code.code = code_copy(r->p, r->pos, size);
+			CODE_AT(act.code, r->p, r->pos);
 			r->pos += size;
 			t.acts = (FlClipAct *)realloc(t.acts, (size_t)(t.nacts + 1) * sizeof(FlClipAct));
 			t.acts[t.nacts++] = act;
@@ -1516,7 +1511,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 				if (stop > end || stop <= p + 4) stop = end;
 				bc.cond = (int)((unsigned)r->p[p + 2] | (unsigned)r->p[p + 3] << 8);
 				bc.code.len = (int)(stop - p - 4);
-				bc.code.code = code_copy(r->p, p + 4, (size_t)bc.code.len);
+				CODE_AT(bc.code, r->p, p + 4);
 				c->conds = (FlButtonCond *)realloc(c->conds, (size_t)(c->nconds + 1) * sizeof(FlButtonCond));
 				c->conds[c->nconds++] = bc;
 				if (!next) break;
@@ -1751,26 +1746,31 @@ static FlMovie *movie_load(const unsigned char *data, size_t n) {
 		r.p = body;
 		r.n = want;
 		r.pos = 0;
+	} else {
+		body = (unsigned char *)malloc(n);
+		memcpy(body, data, n);
+		r.p = body;
 	}
+	m->stream = body;
+	fl_stream_total = r.n;
 	rd_rect(&r, &m->fx, &m->fy, &m->fw, &m->fh);
 	m->rate = (float)(rd_u16(&r) / 256.0);
 	movie_set_frames(m, rd_u16(&r));
 	while (movie_read_tag(m, &r)) {
 	}
-	free(body);
 	return m;
 }
 
 static void movie_free(FlMovie *m) {
 	if (!m) return;
+	free(m->stream);
 	for (int i = 0; i < m->nabc; i++) free(m->abc[i]);
 	free(m->abc), free(m->abcLen), free(m->docClass);
 	for (int i = 0; i < m->nframes; i++) {
 		for (int j = 0; j < m->frames[i].ntags; j++) {
 			FlTag *tg = &m->frames[i].tags[j];
 			free(tg->name);
-			if (tg->kind != 7) code_free(tg->code.code); else free(tg->code.code);
-			for (int a = 0; a < tg->nacts; a++) code_free(tg->acts[a].code.code);
+			if (tg->kind == 7) free(tg->code.code);
 			free(tg->acts);
 		}
 		free(m->frames[i].tags);
@@ -1783,7 +1783,6 @@ static void movie_free(FlMovie *m) {
 		for (int j = 0; j < c->nrecs; j++) free(c->recs[j].glyph), free(c->recs[j].advance);
 		free(c->recs);
 		free(c->brecs);
-		for (int j = 0; j < c->nconds; j++) code_free(c->conds[j].code.code);
 		free(c->conds);
 		free(c->variable);
 		free(c->initial);
@@ -2088,7 +2087,7 @@ static void clip_advance(FlClip *c, int raise, int children) {
 				else if (c->cur >= 0 && c->cur < m->nframes) {
 					if (prev < 0) list_clear(c);
 					FlFrame *f = &m->frames[c->cur];
-					for (int i = 0; i < f->ntags; i++) if (f->tags[i].kind == 5) tag_execute(&f->tags[i], c, raise);
+					for (int i = 0; i < f->ntags; i++) if (f->tags[i].kind == 5) tag_execute(&f->tags[i], c, 1);
 					if (raise) av_run_inits(c);
 					for (int i = 0; i < f->ntags; i++) if (f->tags[i].kind != 5) tag_execute(&f->tags[i], c, raise);
 				}
