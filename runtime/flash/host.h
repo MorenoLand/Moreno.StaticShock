@@ -31,7 +31,9 @@ static unsigned cv_modp(const Canvas *c, unsigned p) {
 	return (((p >> 24 & 255) * a >> 8) << 24) | (((p >> 16 & 255) * c->m[0] * a >> 16) << 16) | (((p >> 8 & 255) * c->m[1] * a >> 16) << 8) | ((p & 255) * c->m[2] * a >> 16);
 }
 static GuiImage *gdip_decode(const unsigned char *data, size_t len) { return NULL; }
+#ifndef FL_HOST_TEXT
 static void *font_get(const char *face, int size, const char *style) { return NULL; }
 static void text_font(void *f) {}
 static int text_width8(const char *t, int n) { return n * 7; }
 static void cv_text(Canvas *c, const char *t, int n, int x, int y, unsigned col) {}
+#endif

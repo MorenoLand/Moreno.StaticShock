@@ -824,10 +824,19 @@ typedef struct {
 } FlTextRec;
 
 typedef struct {
+	int id;
+	unsigned color;
+	float blurX, blurY, angle, dist, str;
+	int flags;
+} FlFilt;
+
+typedef struct {
 	int hit, down, over, up;
 	int charId, depth;
 	FlMat m;
 	FlCx cx;
+	FlFilt *filt;
+	int nfilt;
 } FlButtonRec;
 
 typedef struct FlMovie FlMovie;
@@ -875,6 +884,8 @@ typedef struct {
 	float ratio;
 	char *name;
 	int clipDepth;
+	FlFilt *filt;
+	int nfilt, hasFilt;
 	FlRgba color;
 } FlTag;
 
@@ -1215,22 +1226,31 @@ static void rd_glyphs(FlRd *r, FlFont *f, const unsigned *offs, int n, size_t ta
 
 static int movie_read_tag(FlMovie *m, FlRd *r);
 
-/* filters are read over */
-static void rd_filters(FlRd *r) {
-	int count = (int)rd_u8(r);
+/* the drop shadow and glow filters of a list are kept; the others are read over */
+static int rd_filters(FlRd *r, FlFilt **out) {
+	int count = (int)rd_u8(r), kept = 0;
+	*out = NULL;
 	for (int i = 0; i < count; i++) {
 		int id = (int)rd_u8(r);
 		if (id == 0 || id == 2 || id == 3 || id == 4 || id == 7) {
+			FlFilt f;
 			int colors = 1;
+			FlRgba c;
+			memset(&f, 0, sizeof f);
 			if (id == 4 || id == 7) colors = (int)rd_u8(r);
-			rd_rgba(r);
+			c = rd_rgba(r);
+			f.id = id, f.color = (unsigned)c.a << 24 | (unsigned)c.r << 16 | (unsigned)c.g << 8 | c.b;
 			if (id == 3) rd_rgba(r);
 			else if ((id == 4 || id == 7) && colors > 0)
 				for (int k = 0; k < colors; k++) rd_u8(r);
-			rd_u32(r), rd_u32(r);
-			if (id != 2) rd_u32(r), rd_u32(r);
-			rd_u16(r);
-			rd_u8(r);
+			f.blurX = (float)((int)rd_u32(r) / 65536.0), f.blurY = (float)((int)rd_u32(r) / 65536.0);
+			if (id != 2) f.angle = (float)((int)rd_u32(r) / 65536.0), f.dist = (float)((int)rd_u32(r) / 65536.0);
+			f.str = (float)(rd_u16(r) / 256.0);
+			f.flags = (int)rd_u8(r);
+			if (id == 0 || id == 2) {
+				*out = (FlFilt *)realloc(*out, (size_t)(kept + 1) * sizeof(FlFilt));
+				(*out)[kept++] = f;
+			}
 		} else if (id == 1) {
 			rd_u32(r), rd_u32(r), rd_u8(r);
 		} else if (id == 5) {
@@ -1243,6 +1263,7 @@ static void rd_filters(FlRd *r) {
 			for (int k = 0; k < 20; k++) rd_u16(r);
 		}
 	}
+	return kept;
 }
 
 static void rd_place(FlMovie *m, FlRd *r, int ver) {
@@ -1269,7 +1290,7 @@ static void rd_place(FlMovie *m, FlRd *r, int ver) {
 	if (t.hasRatio) t.ratio = (float)(rd_u16(r) / 65535.0);
 	if (t.hasName) t.name = rd_string(r);
 	if (t.hasClipDepth) t.clipDepth = (int)rd_u16(r);
-	if (flags & 1) rd_filters(r);
+	if (flags & 1) t.nfilt = rd_filters(r, &t.filt), t.hasFilt = 1;
 	if (flags & 2) rd_u8(r);
 	if (flags & 4) rd_u8(r);
 	if (hasActions) {
@@ -1534,7 +1555,8 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 			b.depth = (int)rd_u16(r);
 			b.m = rd_matrix(r);
 			b.cx = rd_cxform(r);
-			if (flags & 16) rd_filters(r);
+			if (flags & 16) b.nfilt = rd_filters(r, &b.filt);
+			else b.filt = NULL, b.nfilt = 0;
 			if (flags & 32) rd_u8(r);
 			c->brecs = (FlButtonRec *)realloc(c->brecs, (size_t)(c->nbrecs + 1) * sizeof(FlButtonRec));
 			c->brecs[c->nbrecs++] = b;
@@ -1848,6 +1870,8 @@ struct FlClip {
 	FlRgba bg;
 	int cur, playing, looping, visible, stopPending;
 	int fOn, fHide;
+	FlFilt *filt;
+	int nfilt, fBusy;
 	float fDist, fAngle, fAlpha, fBlurX, fBlurY, fStr;
 	unsigned fColor;
 	char *name;
@@ -2013,6 +2037,8 @@ static void clip_reset(FlClip *c) {
 	c->ratio = 0;
 	c->visible = 1;
 	c->clipDepth = 0;
+	c->filt = NULL;
+	c->nfilt = 0;
 	c->m = fm_id();
 	c->cx = fx_id();
 }
@@ -2035,6 +2061,7 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 		if (t->hasCx && !c->scripted) c->cx = t->cx;
 		if (t->hasRatio) c->ratio = t->ratio;
 		if (t->hasClipDepth) c->clipDepth = t->clipDepth;
+			if (t->hasFilt) c->filt = t->filt, c->nfilt = t->nfilt;
 		if (t->hasName) {
 			free(c->name);
 			c->name = gui_strdup(t->name);
@@ -2286,6 +2313,20 @@ static unsigned fl_sample(const FlImg *tex, double u, double v, int tflags) {
 		double fu = u - 0.5, fv = v - 0.5, fx, fy, wsum = 0, a = 0, r = 0, g = 0, b = 0;
 		int x0 = (int)floor(fu), y0 = (int)floor(fv);
 		fx = fu - x0, fy = fv - y0;
+		if (fx == 0 && fy == 0) {
+			int xi = x0, yi = y0;
+			unsigned p;
+			if (repeat) {
+				xi %= tex->w, yi %= tex->h;
+				if (xi < 0) xi += tex->w;
+				if (yi < 0) yi += tex->h;
+			} else {
+				xi = xi < 0 ? 0 : xi >= tex->w ? tex->w - 1 : xi;
+				yi = yi < 0 ? 0 : yi >= tex->h ? tex->h - 1 : yi;
+			}
+			p = tex->px[yi * tex->w + xi];
+			return p >> 24 ? p : 0;
+		}
 		for (int k = 0; k < 4; k++) {
 			int xi = x0 + (k & 1), yi = y0 + (k >> 1);
 			double w = (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy);
@@ -2481,6 +2522,117 @@ static int button_active(FlInst *b, int hitFirst) {
 	return -1;
 }
 
+/* Placed filters: the object is drawn into a buffer of its own size, its shadow or glow is made from the
+   alpha of that, and the layers go under the object. */
+static void fl_blur_pass(const float *src, float *dst, int w, int h, int r, int horiz) {
+	int n = horiz ? w : h, lines = horiz ? h : w, step = horiz ? 1 : w, adv = horiz ? w : 1;
+	for (int l = 0; l < lines; l++) {
+		const float *s0 = src + (size_t)l * adv;
+		float *d0 = dst + (size_t)l * adv;
+		double acc = 0;
+		for (int k = -r; k <= r; k++) if (k >= 0 && k < n) acc += s0[(size_t)k * step];
+		for (int k = 0; k < n; k++) {
+			int add = k + r + 1, drop = k - r;
+			d0[(size_t)k * step] = (float)(acc / (2 * r + 1));
+			if (add < n) acc += s0[(size_t)add * step];
+			if (drop >= 0) acc -= s0[(size_t)drop * step];
+		}
+	}
+}
+
+typedef void (*FlDrawFn)(void *arg, FlCtx x);
+static void fl_filtered(FlCtx x, const FlFilt *fl, int nf, float bx0, float by0, float bx1, float by1, FlDrawFn fn, void *arg) {
+	float xs[4], ys[4], sx0, sy0, sx1, sy1, sc = sqrtf(fabsf(x.m.a * x.m.d - x.m.b * x.m.c)) * 20;
+	int pad = 0, w, h, rx0, ry0, rx1, ry1;
+	Canvas tcv = *x.cv;
+	FlCtx tx = x;
+	float *a0, *a1, *a2;
+	size_t n;
+	fm_apply(&x.m, bx0, by0, &xs[0], &ys[0]);
+	fm_apply(&x.m, bx1, by0, &xs[1], &ys[1]);
+	fm_apply(&x.m, bx0, by1, &xs[2], &ys[2]);
+	fm_apply(&x.m, bx1, by1, &xs[3], &ys[3]);
+	sx0 = sx1 = xs[0], sy0 = sy1 = ys[0];
+	for (int q = 1; q < 4; q++) {
+		if (xs[q] < sx0) sx0 = xs[q];
+		if (xs[q] > sx1) sx1 = xs[q];
+		if (ys[q] < sy0) sy0 = ys[q];
+		if (ys[q] > sy1) sy1 = ys[q];
+	}
+	for (int k = 0; k < nf; k++) {
+		int ps = fl[k].flags & 31 ? fl[k].flags & 31 : 1, e = (int)((fl[k].blurX > fl[k].blurY ? fl[k].blurX : fl[k].blurY) * sc / 2 + 0.5f) * ps + (int)(fabsf(fl[k].dist) * sc + 1);
+		if (e > pad) pad = e;
+	}
+	pad += 2;
+	rx0 = (int)floorf(sx0) - pad, ry0 = (int)floorf(sy0) - pad, rx1 = (int)ceilf(sx1) + pad, ry1 = (int)ceilf(sy1) + pad;
+	{
+		GuiRect b = cv_bounds(x.cv);
+		if (rx0 < b.x0) rx0 = b.x0;
+		if (ry0 < b.y0) ry0 = b.y0;
+		if (rx1 > b.x1) rx1 = b.x1;
+		if (ry1 > b.y1) ry1 = b.y1;
+	}
+	w = rx1 - rx0, h = ry1 - ry0;
+	if (w <= 0 || h <= 0) return;
+	n = (size_t)w * h;
+	tcv.w = w, tcv.h = h, tcv.mod = 0;
+	tcv.clip = rect_make(0, 0, w, h);
+	tcv.px = (unsigned *)calloc(n + 1, 4);
+	tx.cv = &tcv, tx.mask = NULL, tx.maskOut = NULL;
+	tx.m.tx -= (float)rx0, tx.m.ty -= (float)ry0;
+	fn(arg, tx);
+	a0 = (float *)malloc((n + 1) * sizeof(float)), a1 = (float *)malloc((n + 1) * sizeof(float)), a2 = (float *)malloc((n + 1) * sizeof(float));
+	for (size_t i = 0; i < n; i++) a0[i] = (tcv.px[i] >> 24) / 255.0f;
+	for (int k = 0; k < nf; k++) {
+		const FlFilt *f = &fl[k];
+		int ps = f->flags & 31 ? f->flags & 31 : 1, rx = (int)(f->blurX * sc / 2 + 0.5f), ry = (int)(f->blurY * sc / 2 + 0.5f);
+		int ox = f->id == 0 ? (int)lroundf(cosf(f->angle) * f->dist * sc) : 0, oy = f->id == 0 ? (int)lroundf(sinf(f->angle) * f->dist * sc) : 0;
+		float ca = (f->color >> 24) / 255.0f;
+		if (f->flags & 0xC0) continue;
+		memcpy(a1, a0, n * sizeof(float));
+		for (int q = 0; q < ps; q++) {
+			fl_blur_pass(a1, a2, w, h, rx, 1);
+			fl_blur_pass(a2, a1, w, h, ry, 0);
+		}
+		for (int j = 0; j < h; j++) {
+			int Y = ry0 + j, sy = j - oy;
+			if (sy < 0 || sy >= h) continue;
+			for (int i = 0; i < w; i++) {
+				int X = rx0 + i, sx = i - ox;
+				float ea;
+				size_t di;
+				unsigned al, src;
+				if (sx < 0 || sx >= w) continue;
+				ea = a1[(size_t)sy * w + sx] * f->str * ca;
+				if (ea <= 0) continue;
+				al = (unsigned)((ea > 1 ? 1 : ea) * 255 + 0.5f);
+				if (!al) continue;
+				di = (size_t)Y * x.cv->w + X;
+				if (x.mask && !x.mask[di]) continue;
+				src = al << 24 | ((f->color >> 16 & 255) * al / 255) << 16 | ((f->color >> 8 & 255) * al / 255) << 8 | (f->color & 255) * al / 255;
+				x.cv->px[di] = blend(x.cv->px[di], src);
+			}
+		}
+	}
+	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+		unsigned p = tcv.px[(size_t)j * w + i];
+		size_t di = (size_t)(ry0 + j) * x.cv->w + rx0 + i;
+		if (!(p >> 24) || (x.mask && !x.mask[di])) continue;
+		x.cv->px[di] = p >> 24 == 255 ? p : blend(x.cv->px[di], p);
+	}
+	free(tcv.px), free(a0), free(a1), free(a2);
+}
+
+static void fl_clip_cb(void *arg, FlCtx tx) { clip_render((FlClip *)arg, tx); }
+typedef struct { FlInst *i; FlButtonRec *r; } FlRecArg;
+static void inst_draw(FlInst *i, FlCtx x);
+static void fl_rec_cb(void *arg, FlCtx tx) {
+	FlRecArg *a = (FlRecArg *)arg;
+	if (!a->r->m.ident) fm_concat(&tx.m, &a->r->m);
+	if (!a->r->cx.ident) fx_concat(&tx.cx, &a->r->cx);
+	inst_draw(a->i, tx);
+}
+
 static void inst_draw(FlInst *i, FlCtx x) {
 	FlChar *ch = i->ch;
 	switch (ch->type) {
@@ -2628,6 +2780,25 @@ static void inst_draw(FlInst *i, FlCtx x) {
 		for (int a = 0; a < n; a++) {
 			FlCtx y = x;
 			FlButtonRec *r = &ch->brecs[ord[a]];
+				if (r->nfilt && !x.maskOut) {
+					float lx0, ly0, lx1, ly1;
+					FlInst *ri = (FlInst *)i->recInst[ord[a]];
+					if (inst_bounds(ri, &lx0, &ly0, &lx1, &ly1)) {
+						FlRecArg ra;
+						float xs[4], ys[4], mx0, my0, mx1, my1;
+						ra.i = ri, ra.r = r;
+						fm_apply(&r->m, lx0, ly0, &xs[0], &ys[0]), fm_apply(&r->m, lx1, ly0, &xs[1], &ys[1]), fm_apply(&r->m, lx0, ly1, &xs[2], &ys[2]), fm_apply(&r->m, lx1, ly1, &xs[3], &ys[3]);
+						mx0 = mx1 = xs[0], my0 = my1 = ys[0];
+						for (int q = 1; q < 4; q++) {
+							if (xs[q] < mx0) mx0 = xs[q];
+							if (xs[q] > mx1) mx1 = xs[q];
+							if (ys[q] < my0) my0 = ys[q];
+							if (ys[q] > my1) my1 = ys[q];
+						}
+						fl_filtered(x, r->filt, r->nfilt, mx0, my0, mx1, my1, fl_rec_cb, &ra);
+						continue;
+					}
+				}
 			if (!r->m.ident) fm_concat(&y.m, &r->m);
 			if (!r->cx.ident) fx_concat(&y.cx, &r->cx);
 			inst_draw((FlInst *)i->recInst[ord[a]], y);
@@ -2686,6 +2857,15 @@ static void clip_render_shadow(FlClip *c, FlCtx x) {
 static void clip_render(FlClip *c, FlCtx x) {
 	if (!c->visible) return;
 	if (c->fOn && !x.maskOut) return clip_render_shadow(c, x);
+	if (c->nfilt && !c->fBusy && !x.maskOut) {
+		float bx0, by0, bx1, by1;
+		if (clip_bounds(c, &bx0, &by0, &bx1, &by1)) {
+			c->fBusy = 1;
+			fl_filtered(x, c->filt, c->nfilt, bx0, by0, bx1, by1, fl_clip_cb, c);
+			c->fBusy = 0;
+			return;
+		}
+	}
 	if (!c->cx.ident) fx_concat(&x.cx, &c->cx);
 	if (!c->m.ident) fm_concat(&x.m, &c->m);
 	/* fonts and bitmaps are looked up in the timeline's movie and the ones it is in */

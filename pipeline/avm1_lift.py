@@ -154,7 +154,7 @@ def script_starts(b, version):
                 has_char = f >> 1 & 1
                 if has_char:
                     q += 2
-                if flags & 1 or (flags & 16 and has_char):
+                if flags & 8 or (flags & 16 and has_char):
                     q = cstr(b, q)
                 if f >> 2 & 1:
                     q = skip_matrix(b, q)
@@ -166,11 +166,11 @@ def script_starts(b, version):
                     q = cstr(b, q)
                 if f >> 6 & 1:
                     q += 2
-                if flags & 8:
+                if flags & 1:
                     q = skip_filters(b, q)
-                if flags & 4:
-                    q += 1
                 if flags & 2:
+                    q += 1
+                if flags & 4:
                     q += 1
                 if flags & 32:
                     q += 1
@@ -234,6 +234,90 @@ def structure(b, ip, op, ilen, bound):
     return base, []
 
 
+def cstr_lit(raw):
+    return '"' + "".join(chr(c) if 32 <= c < 127 and chr(c) not in '\\"?' else "\\%03o" % c for c in raw) + '"'
+
+
+def native_push(b, d, dl):
+    out, i = [], 0
+    while i < dl:
+        t = b[d + i]
+        i += 1
+        if t == 0:
+            e = i
+            while e < dl and b[d + e]:
+                e += 1
+            if e >= dl:
+                return None
+            out.append("st_push(&st, av_str(%s));" % cstr_lit(b[d + i:d + e]))
+            i = e + 1
+        elif t == 1:
+            if i + 4 > dl:
+                return None
+            f = struct.unpack("<f", b[d + i:d + i + 4])[0]
+            if f != f or f in (float("inf"), float("-inf")):
+                return None
+            out.append("st_push(&st, av_num((double)%s));" % float(f).hex())
+            i += 4
+        elif t == 2:
+            out.append("{ AvVal v_ = av_undef(); v_.t = AV_NULL; st_push(&st, v_); }")
+        elif t == 3:
+            out.append("st_push(&st, av_undef());")
+        elif t == 4:
+            if i + 1 > dl:
+                return None
+            out.append("st_push(&st, av_copy(regs[%d]));" % b[d + i])
+            i += 1
+        elif t == 5:
+            if i + 1 > dl:
+                return None
+            out.append("st_push(&st, av_bool(%d));" % b[d + i])
+            i += 1
+        elif t == 6:
+            if i + 8 > dl:
+                return None
+            bits = (struct.unpack("<I", b[d + i:d + i + 4])[0] << 32) | struct.unpack("<I", b[d + i + 4:d + i + 8])[0]
+            v = struct.unpack("<d", struct.pack("<Q", bits))[0]
+            if v != v or v in (float("inf"), float("-inf")):
+                return None
+            out.append("st_push(&st, av_num(%s));" % v.hex())
+            i += 8
+        elif t == 7:
+            if i + 4 > dl:
+                return None
+            out.append("st_push(&st, av_num((double)%d));" % struct.unpack("<i", b[d + i:d + i + 4])[0])
+            i += 4
+        elif t == 8:
+            if i + 1 > dl:
+                return None
+            out.append('st_push(&st, av_str(%d < npool ? pool[%d] : ""));' % (b[d + i], b[d + i]))
+            i += 1
+        elif t == 9:
+            if i + 2 > dl:
+                return None
+            k = u16(b, d + i)
+            out.append('st_push(&st, av_str(%d < npool ? pool[%d] : ""));' % (k, k))
+            i += 2
+        else:
+            return None
+    return " ".join(out) if out else None
+
+
+def native_op(b, ip, op, ilen):
+    d, dl = ip + 3, ilen - 3
+    if op == 0x96:
+        return native_push(b, d, dl)
+    if op == 0x17 and ilen == 1:
+        return "{ AvVal a_ = st_pop(&st); av_drop(&a_); }"
+    if op == 0x4C and ilen == 1:
+        return "{ AvVal a_ = st.n ? st.v[st.n - 1] : av_undef(); st_push(&st, av_copy(a_)); }"
+    if op == 0x4D and ilen == 1:
+        return "if (st.n >= 2) { AvVal t_ = st.v[st.n - 1]; st.v[st.n - 1] = st.v[st.n - 2]; st.v[st.n - 2] = t_; }"
+    if op == 0x87 and dl >= 1:
+        return "av_drop(&regs[%d]); regs[%d] = st.n ? av_copy(st.v[st.n - 1]) : av_undef();" % (b[d], b[d])
+    return None
+
+
 def decode(b, start, bound):
     ins, ip = [], start
     while ip < bound:
@@ -289,7 +373,8 @@ class Lifter:
                 succ, bodies = structure(self.b, ip, op, ilen, bound)
                 for off, end2 in bodies:
                     self.lift(off, end2)
-                lines.append(("R", rel, succ - start, pre))
+                nat = native_op(self.b, ip, op, ilen) if succ == base and len(ins) <= 2000 else None
+                lines.append(pre + "AV_STEP(); " + nat if nat else ("R", rel, succ - start, pre))
         last = ins[-1] if ins else None
         if not last or last[1]:
             lines.append("AV_AT(%d); return;" % (end - start))
