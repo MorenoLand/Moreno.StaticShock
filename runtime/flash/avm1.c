@@ -1956,11 +1956,42 @@ static int av_bitmap_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args
 				}
 	} else if (!_stricmp(name, "draw") && n > 0) {
 		FlMat m = n > 1 ? av_matrix_of(p, args[1]) : fm_id();
-		FlImg *src = av_bmp_of(args[0]);
+		FlImg *src = av_bmp_of(args[0]), *real = im, tmp;
+		int ct = n > 2 && args[2].t == AV_OBJ && av_find(args[2].o, "alphaMultiplier") != NULL;
+		if (ct) memset(&tmp, 0, sizeof tmp), tmp.w = im->w, tmp.h = im->h, tmp.px = (unsigned *)calloc((size_t)im->w * im->h + 1, 4), im = &tmp;
 		if (src) av_bmp_blit(im, src, 0, 0, src->w, src->h, &m, 1);
 		else if (args[0].t == AV_OBJ && args[0].o->kind == AVK_CLIP && args[0].o->clip) {
-			fl_draw_clip_to_image(args[0].o->clip, im, m, p->movie);
+			if ((long)im->w * im->h <= 90000) {
+					FlImg big;
+					FlMat m2 = m;
+					memset(&big, 0, sizeof big);
+					big.w = im->w * 2, big.h = im->h * 2, big.px = (unsigned *)calloc((size_t)big.w * big.h + 1, 4);
+					m2.a *= 2, m2.b *= 2, m2.c *= 2, m2.d *= 2, m2.tx *= 2, m2.ty *= 2, m2.ident = 0;
+					fl_draw_clip_to_image(args[0].o->clip, &big, m2, p->movie);
+					for (int y = 0; y < im->h; y++)
+						for (int x = 0; x < im->w; x++) {
+							unsigned asum = 0, rs = 0, gs = 0, bs = 0;
+							for (int k = 0; k < 4; k++) {
+								unsigned v = big.px[(size_t)(y * 2 + k / 2) * big.w + x * 2 + k % 2], a = v >> 24;
+								asum += a, rs += (v >> 16 & 255) * a, gs += (v >> 8 & 255) * a, bs += (v & 255) * a;
+							}
+							if (asum) im->px[(size_t)y * im->w + x] = av_over(im->px[(size_t)y * im->w + x], (asum / 4) << 24 | (rs / asum) << 16 | (gs / asum) << 8 | bs / asum);
+						}
+					free(big.px);
+				} else fl_draw_clip_to_image(args[0].o->clip, im, m, p->movie);
 			if (getenv("FLASH_DRAWDBG")) { long cnt = 0; for (long q = 0; q < (long)im->w * im->h; q++) cnt += im->px[q] >> 24 != 0; FlClip *dc = args[0].o->clip; fprintf(stderr, "DRAW %dx%d opaque=%ld children=%d vis=%d m=%g,%g,%g,%g,%g,%g%c", im->w, im->h, cnt, dc->nlist, dc->visible, m.a, m.b, m.c, m.d, m.tx, m.ty, 10); }
+		}
+		if (ct) {
+			static const char *mk[4] = {"redMultiplier", "greenMultiplier", "blueMultiplier", "alphaMultiplier"}, *ak[4] = {"redOffset", "greenOffset", "blueOffset", "alphaOffset"};
+			double mu[4], ad[4];
+			for (int q = 0; q < 4; q++) mu[q] = av_tonum(p, av_get_member(p, args[2], mk[q])), ad[q] = av_tonum(p, av_get_member(p, args[2], ak[q]));
+			for (long q = 0; q < (long)tmp.w * tmp.h; q++) {
+				unsigned v = tmp.px[q], c[4] = {v >> 16 & 255, v >> 8 & 255, v & 255, v >> 24};
+				if (!c[3]) continue;
+				for (int z = 0; z < 4; z++) { double r = c[z] * mu[z] + ad[z]; c[z] = r < 0 ? 0 : r > 255 ? 255 : (unsigned)r; }
+				real->px[q] = av_over(real->px[q], c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]);
+			}
+			free(tmp.px);
 		}
 	} else if (!_stricmp(name, "applyFilter") && n > 3 && args[3].t == AV_OBJ) {
 		FlImg *src = av_bmp_of(args[0]);
@@ -2381,12 +2412,12 @@ static AvVal av_construct(FlPlayer *p, AvVal ctor, const char *name, AvVal *args
 	if (ctor.t == AV_OBJ && ctor.o->kind == AVK_NATIVE) name = ctor.o->native;
 	if (!name) return av_obj(av_new(p, AVK_OBJECT));
 	{
-		static const struct { const char *cls, *keys[6]; double def[6]; } shapes[] = {{"Point", {"x", "y"}, {0, 0}}, {"Rectangle", {"x", "y", "width", "height"}, {0, 0, 0, 0}}, {"Matrix", {"a", "b", "c", "d", "tx", "ty"}, {1, 0, 0, 1, 0, 0}}};
+		static const struct { const char *cls, *keys[8]; double def[8]; } shapes[] = {{"Point", {"x", "y"}, {0, 0}}, {"Rectangle", {"x", "y", "width", "height"}, {0, 0, 0, 0}}, {"Matrix", {"a", "b", "c", "d", "tx", "ty"}, {1, 0, 0, 1, 0, 0}}, {"ColorTransform", {"redMultiplier", "greenMultiplier", "blueMultiplier", "alphaMultiplier", "redOffset", "greenOffset", "blueOffset", "alphaOffset"}, {1, 1, 1, 1, 0, 0, 0, 0}}};
 		for (size_t s = 0; s < sizeof shapes / sizeof shapes[0]; s++) {
 			if (_stricmp(name, shapes[s].cls)) continue;
 			o = av_new(p, AVK_OBJECT);
 			o->proto = p->objectProto;
-			for (int k = 0; k < 6 && shapes[s].keys[k]; k++) av_set_prop(o, shapes[s].keys[k], av_num(k < n && args[k].t != AV_UNDEF ? av_tonum(p, args[k]) : shapes[s].def[k]));
+			for (int k = 0; k < 8 && shapes[s].keys[k]; k++) av_set_prop(o, shapes[s].keys[k], av_num(k < n && args[k].t != AV_UNDEF ? av_tonum(p, args[k]) : shapes[s].def[k]));
 			return av_obj(o);
 		}
 	}
