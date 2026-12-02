@@ -521,8 +521,8 @@ static int clip_local_bounds(FlClip *c, float *x0, float *y0, float *x1, float *
 	if (c->inst) return inst_bounds(c->inst, x0, y0, x1, y1);
 	if (c->draw) {
 		/* what the script drew: the extent of its edges */
-		for (int pi = 0; pi < c->draw->groups[0].npaths; pi++) {
-			FlPath *pt = &c->draw->groups[0].paths[pi];
+		for (int gi = 0, pi = 0; gi < c->draw->ngroups; gi++, pi = 0) for (; pi < c->draw->groups[gi].npaths; pi++) {
+			FlPath *pt = &c->draw->groups[gi].paths[pi];
 			for (int ei = -1; ei < pt->ne; ei++) {
 				float ex = ei < 0 ? pt->sx : pt->e[ei].ax, ey = ei < 0 ? pt->sy : pt->e[ei].ay;
 				if (!pt->ne) break;
@@ -1236,7 +1236,7 @@ static FlGroup *av_draw_group(FlClip *c) {
 		shape_new_group(c->draw);
 		c->drawFill = c->drawLine = -1;
 	}
-	return &c->draw->groups[0];
+	return &c->draw->groups[c->draw->ngroups - 1];
 }
 
 static void av_draw_edge(FlGroup *g, int curve, double cx, double cy, double ax, double ay) {
@@ -1271,6 +1271,15 @@ static void av_draw(FlPlayer *p, FlClip *c, const char *name, AvVal *args, int n
 	} else if (!_stricmp(name, "beginFill")) {
 		if (n < 1) c->drawFill = -1;
 		else {
+			if (g->nfills > 0) {
+				FlLine *keep = g->lines;
+				int nkeep = g->nlines;
+				float px = g->penx, py = g->peny;
+				g = shape_new_group(c->draw);
+				g->lines = (FlLine *)malloc((size_t)(nkeep + 1) * sizeof(FlLine));
+				memcpy(g->lines, keep, (size_t)nkeep * sizeof(FlLine));
+				g->nlines = nkeep, g->penx = px, g->peny = py, g->line = c->drawLine;
+			}
 			unsigned rgb = (unsigned)av_toint(p, args[0]);
 			double alpha = n > 1 ? av_tonum(p, args[1]) : 100;
 			FlFill f;
