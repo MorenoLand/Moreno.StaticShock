@@ -482,6 +482,7 @@ static void rd_lines(FlRd *r, FlGroup *g, int ver) {
 	g->lines = (FlLine *)realloc(g->lines, (size_t)(g->nlines + count + 1) * sizeof(FlLine));
 	for (int i = 0; i < count; i++) {
 		FlLine l;
+		memset(&l, 0, sizeof l);
 		l.width = (int)rd_u16(r);
 		if (ver >= 5) {
 			int join, hasFill;
@@ -1024,6 +1025,7 @@ static void movie_add_named(FlMovie *m, const char *name, int id) {
 	for (int i = 0; i < m->nexports; i++)
 		if (!_stricmp(m->exports[i].name, name) && !strcmp(m->exports[i].name, name)) return;
 	m->exports = (FlExport *)realloc(m->exports, (size_t)(m->nexports + 1) * sizeof(FlExport));
+	memset(&m->exports[m->nexports], 0, sizeof(FlExport));
 	m->exports[m->nexports].name = gui_strdup(name);
 	m->exports[m->nexports++].id = id;
 }
@@ -1228,6 +1230,7 @@ static FlImg *jpeg_decode(const unsigned char *tables, size_t tlen, const unsign
 
 static void movie_add_bitmap(FlMovie *m, int id, FlImg *img) {
 	m->bitmaps = (FlBitmap *)realloc(m->bitmaps, (size_t)(m->nbitmaps + 1) * sizeof(FlBitmap));
+	memset(&m->bitmaps[m->nbitmaps], 0, sizeof(FlBitmap));
 	m->bitmaps[m->nbitmaps].id = id;
 	m->bitmaps[m->nbitmaps++].img = img;
 }
@@ -1318,6 +1321,7 @@ static void rd_place(FlMovie *m, FlRd *r, int ver) {
 		for (;;) {
 			unsigned fl = m->version >= 6 ? rd_u32(r) : rd_u16(r), size;
 			FlClipAct act;
+			memset(&act, 0, sizeof act);
 			if (!fl || r->pos >= r->n) break;
 			size = rd_u32(r);
 			if (fl & (1u << 17)) {
@@ -1361,7 +1365,8 @@ static void rd_text(FlMovie *m, FlRd *r, int ver) {
 			style.y = hasY ? (float)rd_s16(r) : 0;
 			if (hasFont) style.height = (float)rd_u16(r);
 		} else {
-			FlTextRec rec = style;
+			FlTextRec rec;
+			memcpy(&rec, &style, sizeof rec);
 			rec.n = code;
 			rec.glyph = (unsigned *)malloc((size_t)code * sizeof(unsigned));
 			rec.advance = (float *)malloc((size_t)code * sizeof(float));
@@ -1553,6 +1558,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 				unsigned next = (unsigned)r->p[p] | (unsigned)r->p[p + 1] << 8;
 				size_t stop = next ? p + next : end;
 				FlButtonCond bc;
+				memset(&bc, 0, sizeof bc);
 				if (stop > end || stop <= p + 4) stop = end;
 				bc.cond = (int)((unsigned)r->p[p + 2] | (unsigned)r->p[p + 3] << 8);
 				bc.code.len = (int)(stop - p - 4);
@@ -1566,6 +1572,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 		flags = (int)rd_u8(r);
 		while (flags && r->pos < end) {
 			FlButtonRec b;
+			memset(&b, 0, sizeof b);
 			b.hit = flags >> 3 & 1;
 			b.down = flags >> 2 & 1;
 			b.over = flags >> 1 & 1;
@@ -1644,6 +1651,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 		int id = (int)rd_u16(r), fl = (int)rd_u8(r), fmt = fl >> 4, rate = fl >> 2 & 3, is16 = fl >> 1 & 1, stereo = fl & 1;
 		unsigned samples = rd_u32(r);
 		FlSound s;
+		memset(&s, 0, sizeof s);
 		s.id = id;
 		s.voice = 0;
 		s.clip = snd_decode(fmt, rate, is16, stereo, r->p + r->pos, end > r->pos ? end - r->pos : 0, samples);

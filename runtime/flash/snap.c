@@ -1,3 +1,5 @@
+#include <stdarg.h>
+#include <stddef.h>
 /* A parsed movie as a build snapshots it: the harness writes the parsed tree once, a native build reads it back and never runs the tag parser. Included by flash.c after FlMovie. */
 static const unsigned char *sn_in;
 static int sn_rd;
@@ -18,6 +20,21 @@ static void sn_io(void *p, size_t n) {
 	else fwrite(p, 1, n, sn_out);
 }
 
+#define SN_END ((size_t)-1)
+static void sn_rawz(void *p, size_t n, ...) {
+	va_list ap;
+	size_t o;
+	unsigned char *t;
+	if (sn_rd) return sn_io(p, n);
+	t = (unsigned char *)malloc(n);
+	memcpy(t, p, n);
+	va_start(ap, n);
+	while ((o = va_arg(ap, size_t)) != SN_END) memset(t + o, 0, sizeof(void *));
+	va_end(ap);
+	fwrite(t, 1, n, sn_out);
+	free(t);
+}
+
 static void sn_str(char **s) {
 	int n = sn_rd ? 0 : *s ? (int)strlen(*s) + 1 : 0;
 	sn_io(&n, 4);
@@ -35,20 +52,20 @@ static void sn_shape(FlShape **sp) {
 	}
 	if (sn_rd) *sp = (FlShape *)calloc(1, sizeof **sp);
 	s = *sp;
-	sn_io(s, sizeof *s);
+	sn_rawz(s, sizeof *s, offsetof(FlShape, groups), SN_END);
 	SN_A(s->groups, s->ngroups);
 	for (int i = 0; i < s->ngroups; i++) {
 		FlGroup *g = &s->groups[i];
-		sn_io(g, sizeof *g);
+		sn_rawz(g, sizeof *g, offsetof(FlGroup, fills), offsetof(FlGroup, lines), offsetof(FlGroup, paths), offsetof(FlGroup, st), offsetof(FlGroup, ls), SN_END);
 		SN_A(g->fills, g->nfills);
-		if (g->nfills) sn_io(g->fills, (size_t)g->nfills * sizeof(FlFill));
+		for (int j = 0; j < g->nfills; j++) sn_rawz(&g->fills[j], sizeof(FlFill), offsetof(FlFill, grad), offsetof(FlFill, userImg), SN_END);
 		for (int j = 0; sn_rd && j < g->nfills; j++) g->fills[j].grad = NULL, g->fills[j].userImg = NULL;
 		SN_A(g->lines, g->nlines);
 		if (g->nlines) sn_io(g->lines, (size_t)g->nlines * sizeof(FlLine));
 		SN_A(g->paths, g->npaths);
 		for (int j = 0; j < g->npaths; j++) {
 			FlPath *p = &g->paths[j];
-			sn_io(p, sizeof *p);
+			sn_rawz(p, sizeof *p, offsetof(FlPath, e), SN_END);
 			SN_A(p->e, p->ne);
 			p->cap = p->ne;
 			if (p->ne) sn_io(p->e, (size_t)p->ne * sizeof(FlEdge));
@@ -60,7 +77,7 @@ static void sn_shape(FlShape **sp) {
 static void sn_code(FlCode *c, int own) {
 	int has = c->code != NULL;
 	sn_io(&has, 4);
-	sn_io(c, sizeof *c);
+	sn_rawz(c, sizeof *c, offsetof(FlCode, code), SN_END);
 	if (!has) {
 		if (sn_rd) c->code = NULL;
 		return;
@@ -80,7 +97,7 @@ static void sn_filt(FlFilt **f, int *n) {
 
 static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 	if (sn_rd) m = (FlMovie *)calloc(1, sizeof *m);
-	sn_io(m, sizeof *m);
+	sn_rawz(m, sizeof *m, offsetof(FlMovie, stream), offsetof(FlMovie, parent), offsetof(FlMovie, frames), offsetof(FlMovie, chars), offsetof(FlMovie, fonts), offsetof(FlMovie, bitmaps), offsetof(FlMovie, exports), offsetof(FlMovie, jpegTables), offsetof(FlMovie, sounds), offsetof(FlMovie, owned), offsetof(FlMovie, abc), offsetof(FlMovie, abcLen), offsetof(FlMovie, docClass), SN_END);
 	m->parent = parent;
 	if (sn_rd) m->streamId = 0, m->stream = NULL;
 	SN_A(m->owned, m->nowned);
@@ -88,15 +105,15 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 	SN_A(m->frames, m->nframes);
 	for (int i = 0; i < m->nframes; i++) {
 		FlFrame *f = &m->frames[i];
-		sn_io(f, sizeof *f);
+		sn_rawz(f, sizeof *f, offsetof(FlFrame, label), offsetof(FlFrame, tags), SN_END);
 		sn_str(&f->label);
 		SN_A(f->tags, f->ntags);
 		for (int j = 0; j < f->ntags; j++) {
 			FlTag *t = &f->tags[j];
-			sn_io(t, sizeof *t);
+			sn_rawz(t, sizeof *t, offsetof(FlTag, code) + offsetof(FlCode, code), offsetof(FlTag, acts), offsetof(FlTag, name), offsetof(FlTag, filt), SN_END);
 			sn_code(&t->code, t->kind == 7);
 			SN_A(t->acts, t->nacts);
-			for (int k = 0; k < t->nacts; k++) sn_io(&t->acts[k], sizeof(FlClipAct)), sn_code(&t->acts[k].code, 0);
+			for (int k = 0; k < t->nacts; k++) sn_rawz(&t->acts[k], sizeof(FlClipAct), offsetof(FlClipAct, code) + offsetof(FlCode, code), SN_END), sn_code(&t->acts[k].code, 0);
 			sn_str(&t->name);
 			sn_filt(&t->filt, &t->nfilt);
 		}
@@ -108,7 +125,7 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 		if (sn_rd) m->chars[i] = (FlChar *)calloc(1, sizeof(FlChar));
 		c = m->chars[i];
 		for (int k = 0; !sn_rd && c->sprite && k < m->nowned; k++) if (m->owned[k] == c->sprite) idx = k;
-		sn_io(c, sizeof *c);
+		sn_rawz(c, sizeof *c, offsetof(FlChar, className), offsetof(FlChar, shape), offsetof(FlChar, sprite), offsetof(FlChar, recs), offsetof(FlChar, variable), offsetof(FlChar, initial), offsetof(FlChar, brecs), offsetof(FlChar, conds), SN_END);
 		sn_io(&idx, 4);
 		if (sn_rd) c->sprite = idx >= 0 ? m->owned[idx] : NULL;
 		sn_str(&c->className);
@@ -116,7 +133,7 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 		SN_A(c->recs, c->nrecs);
 		for (int k = 0; k < c->nrecs; k++) {
 			FlTextRec *r = &c->recs[k];
-			sn_io(r, sizeof *r);
+			sn_rawz(r, sizeof *r, offsetof(FlTextRec, glyph), offsetof(FlTextRec, advance), SN_END);
 			SN_A(r->glyph, r->n);
 			SN_A(r->advance, r->n);
 			if (r->n) sn_io(r->glyph, (size_t)r->n * sizeof(unsigned)), sn_io(r->advance, (size_t)r->n * sizeof(float));
@@ -124,14 +141,14 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 		sn_str(&c->variable);
 		sn_str(&c->initial);
 		SN_A(c->brecs, c->nbrecs);
-		for (int k = 0; k < c->nbrecs; k++) sn_io(&c->brecs[k], sizeof(FlButtonRec)), sn_filt(&c->brecs[k].filt, &c->brecs[k].nfilt);
+		for (int k = 0; k < c->nbrecs; k++) sn_rawz(&c->brecs[k], sizeof(FlButtonRec), offsetof(FlButtonRec, filt), SN_END), sn_filt(&c->brecs[k].filt, &c->brecs[k].nfilt);
 		SN_A(c->conds, c->nconds);
-		for (int k = 0; k < c->nconds; k++) sn_io(&c->conds[k], sizeof(FlButtonCond)), sn_code(&c->conds[k].code, 0);
+		for (int k = 0; k < c->nconds; k++) sn_rawz(&c->conds[k], sizeof(FlButtonCond), offsetof(FlButtonCond, code) + offsetof(FlCode, code), SN_END), sn_code(&c->conds[k].code, 0);
 	}
 	SN_A(m->fonts, m->nfonts);
 	for (int i = 0; i < m->nfonts; i++) {
 		FlFont *f = &m->fonts[i];
-		sn_io(f, sizeof *f);
+		sn_rawz(f, sizeof *f, offsetof(FlFont, glyphs), SN_END);
 		SN_A(f->glyphs, f->n);
 		for (int j = 0; j < f->n; j++) sn_shape(&f->glyphs[j]);
 	}
@@ -139,25 +156,25 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 	for (int i = 0; i < m->nbitmaps; i++) {
 		FlBitmap *b = &m->bitmaps[i];
 		int has = b->img != NULL;
-		sn_io(b, sizeof *b);
+		sn_rawz(b, sizeof *b, offsetof(FlBitmap, img), SN_END);
 		sn_io(&has, 4);
 		if (!has) {
 			b->img = NULL;
 			continue;
 		}
 		if (sn_rd) b->img = (FlImg *)calloc(1, sizeof(FlImg));
-		sn_io(b->img, sizeof(FlImg));
+		sn_rawz(b->img, sizeof(FlImg), offsetof(FlImg, px), SN_END);
 		if (sn_rd) b->img->px = (unsigned *)malloc((size_t)b->img->w * b->img->h * 4 + 4);
 		sn_io(b->img->px, (size_t)b->img->w * b->img->h * 4);
 	}
 	SN_A(m->exports, m->nexports);
-	for (int i = 0; i < m->nexports; i++) sn_io(&m->exports[i], sizeof(FlExport)), sn_str(&m->exports[i].name);
+	for (int i = 0; i < m->nexports; i++) sn_rawz(&m->exports[i], sizeof(FlExport), offsetof(FlExport, name), SN_END), sn_str(&m->exports[i].name);
 	if (sn_rd) m->jpegTables = NULL, m->jpegTablesLen = 0;
 	SN_A(m->sounds, m->nsounds);
 	for (int i = 0; i < m->nsounds; i++) {
 		FlSound *s = &m->sounds[i];
 		int has = s->clip != NULL;
-		sn_io(s, sizeof *s);
+		sn_rawz(s, sizeof *s, offsetof(FlSound, clip), SN_END);
 		sn_io(&has, 4);
 		if (sn_rd) s->voice = 0;
 		if (!has) {
@@ -165,7 +182,7 @@ static FlMovie *sn_movie(FlMovie *m, FlMovie *parent) {
 			continue;
 		}
 		if (sn_rd) s->clip = (SndClip *)calloc(1, sizeof(SndClip));
-		sn_io(s->clip, sizeof(SndClip));
+		sn_rawz(s->clip, sizeof(SndClip), offsetof(SndClip, pcm), SN_END);
 		if (sn_rd) s->clip->pcm = (short *)malloc(s->clip->frames * 4 + 4);
 		sn_io(s->clip->pcm, s->clip->frames * 4);
 	}
