@@ -19,6 +19,10 @@ Do not commit the original executable, its assets or recorded proprietary conten
 needs the original may generate its inputs from a path supplied by `SS_EXE` and skip when it is
 absent.
 
+`python tests/flash_determinism.py --swf <file.swf> --input "<tick:type:a:b,...>"` runs a SWF twice in
+`bin/flashrun.exe` with the same scripted input and requires the same frame hash and identical PNG bytes. It
+skips when no SWF is given.
+
 `python tests/run_wasm_test.py` builds the wasm host and `tests/wasm/host_test.c` with Emscripten and
 runs it under Node. It needs emcc (`[wasm].emcc`, `SS_EMCC` or `build/emsdk`) and Node.
 
