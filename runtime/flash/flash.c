@@ -876,6 +876,9 @@ typedef struct {
 	char *name;
 	int clipDepth;
 	FlRgba color;
+	int fOn;
+	float fDist, fAngle, fAlpha, fBlurX, fBlurY, fStr;
+	unsigned fColor;
 } FlTag;
 
 typedef struct {
@@ -1216,21 +1219,23 @@ static void rd_glyphs(FlRd *r, FlFont *f, const unsigned *offs, int n, size_t ta
 static int movie_read_tag(FlMovie *m, FlRd *r);
 
 /* filters are read over */
-static void rd_filters(FlRd *r) {
+static void rd_filters(FlRd *r, FlTag *t) {
 	int count = (int)rd_u8(r);
 	for (int i = 0; i < count; i++) {
 		int id = (int)rd_u8(r);
 		if (id == 0 || id == 2 || id == 3 || id == 4 || id == 7) {
 			int colors = 1;
 			if (id == 4 || id == 7) colors = (int)rd_u8(r);
-			rd_rgba(r);
+			FlRgba col = rd_rgba(r);
+			unsigned bx, by, an = 0, di = 0, st, fl;
 			if (id == 3) rd_rgba(r);
 			else if ((id == 4 || id == 7) && colors > 0)
 				for (int k = 0; k < colors; k++) rd_u8(r);
-			rd_u32(r), rd_u32(r);
-			if (id != 2) rd_u32(r), rd_u32(r);
-			rd_u16(r);
-			rd_u8(r);
+			bx = rd_u32(r), by = rd_u32(r);
+			if (id != 2) an = rd_u32(r), di = rd_u32(r);
+			st = rd_u16(r);
+			fl = rd_u8(r);
+			if (id == 0 && t && !t->fOn && !(fl & 0xC0)) t->fOn = 1, t->fColor = (unsigned)col.r << 16 | (unsigned)col.g << 8 | col.b, t->fAlpha = col.a / 255.0f, t->fBlurX = (int)bx / 65536.0f, t->fBlurY = (int)by / 65536.0f, t->fAngle = (int)an / 65536.0f * 180 / 3.14159265f, t->fDist = (int)di / 65536.0f, t->fStr = st / 256.0f;
 		} else if (id == 1) {
 			rd_u32(r), rd_u32(r), rd_u8(r);
 		} else if (id == 5) {
@@ -1269,7 +1274,7 @@ static void rd_place(FlMovie *m, FlRd *r, int ver) {
 	if (t.hasRatio) t.ratio = (float)(rd_u16(r) / 65535.0);
 	if (t.hasName) t.name = rd_string(r);
 	if (t.hasClipDepth) t.clipDepth = (int)rd_u16(r);
-	if (flags & 1) rd_filters(r);
+	if (flags & 1) rd_filters(r, &t);
 	if (flags & 2) rd_u8(r);
 	if (flags & 4) rd_u8(r);
 	if (hasActions) {
@@ -1534,7 +1539,7 @@ static int movie_read_tag(FlMovie *m, FlRd *r) {
 			b.depth = (int)rd_u16(r);
 			b.m = rd_matrix(r);
 			b.cx = rd_cxform(r);
-			if (flags & 16) rd_filters(r);
+			if (flags & 16) rd_filters(r, NULL);
 			if (flags & 32) rd_u8(r);
 			c->brecs = (FlButtonRec *)realloc(c->brecs, (size_t)(c->nbrecs + 1) * sizeof(FlButtonRec));
 			c->brecs[c->nbrecs++] = b;
@@ -2035,6 +2040,7 @@ static void tag_execute(FlTag *t, FlClip *list, int raise) {
 		if (t->hasCx && !c->scripted) c->cx = t->cx;
 		if (t->hasRatio) c->ratio = t->ratio;
 		if (t->hasClipDepth) c->clipDepth = t->clipDepth;
+		if (t->fOn && !c->scripted) c->fOn = 1, c->fHide = 0, c->fDist = t->fDist, c->fAngle = t->fAngle, c->fAlpha = t->fAlpha, c->fBlurX = t->fBlurX, c->fBlurY = t->fBlurY, c->fStr = t->fStr, c->fColor = t->fColor;
 		if (t->hasName) {
 			free(c->name);
 			c->name = gui_strdup(t->name);
