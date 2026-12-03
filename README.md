@@ -205,12 +205,12 @@ Verified at commit 1e2690e: snapshot build and parsed build give the same frame 
 
 Next, in order:
 
-1. Done: the snapshot is embedded zlib-compressed and lifted statements call shared helpers; the exe is 15.0 MB with an unchanged frame hash.
+1. Done: the snapshot is embedded zlib-compressed and lifted statements call shared helpers; the exe is 14.4 MB with an unchanged frame hash.
 2. Split the lifted C into several translation units, compile them and the snapshot in parallel, and reuse objects when the movie is unchanged. One `gcc` run currently takes about 3 minutes, one core and over 3 GB.
 3. Reduce `.text` (about 25 MB of lifted code at `-O1`).
 4. Check gameplay (HUD, frame rate) on the shipped exe with sound.
 5. Level-select image difference against the reference capture was 6.28 mean (target under 5), measured with glyph antialiasing (`fl_aa`), which is off by default.
-6. Unreachable AVM1 objects are collected between ticks (`runtime/flash/gc.c`), but each collection pauses about 0.4 s, roughly every 200 ticks in play (heap walk 0.2 s, table, trace and sweep 0.2 s). Needs precise roots and incremental marking. Objects holding bitmaps, streams, sounds or clips are always kept.
+6. Unreachable AVM1 objects are collected between ticks (`runtime/flash/gc.c`), and calls free their locals on return, so a 9000-tick run collects once, pausing about 0.3 s. Removing the pause needs precise roots and incremental marking. Objects holding bitmaps, streams, sounds or clips are always kept.
 
 ## Community
 
