@@ -325,7 +325,9 @@ static void av_del_prop(AvObj *o, const char *name) {
 static void flv_stream_free(FlStream *s);
 static double flv_stream_time(FlStream *s);
 
+static AvObj *av_sounding[SND_MAX_VOICES];
 static void av_free_all(FlPlayer *p) {
+	memset(av_sounding, 0, sizeof av_sounding);
 	while (p->objs) {
 		AvObj *o = p->objs;
 		p->objs = o->next;
@@ -837,6 +839,8 @@ static AvObj *av_fn_prototype(FlPlayer *p, AvObj *f) {
 	return proto;
 }
 
+static double av_member_num(FlPlayer *p, AvVal obj, const char *name, double dflt);
+
 /* what a built-in object has: Math.PI, Stage.width, Key.LEFT, ... */
 static int av_builtin_member(FlPlayer *p, AvObj *o, const char *name, AvVal *out) {
 	static const struct {
@@ -855,10 +859,11 @@ static int av_builtin_member(FlPlayer *p, AvObj *o, const char *name, AvVal *out
 		if (!_stricmp(name, "height")) return *out = av_num(p->movie->fh / 20.0), 1;
 		if (!_stricmp(name, "scaleMode")) return *out = av_str("showAll"), 1;
 	}
+	if (o->kind == AVK_OBJECT && !strcmp(name, "length") && av_find(o, "x") && av_find(o, "y") && !av_find(o, "width") && !av_find(o, "tx")) return *out = av_num(hypot(av_member_num(p, av_obj(o), "x", 0), av_member_num(p, av_obj(o), "y", 0))), 1;
 	if (o->kind == AVK_NETSTREAM && !_stricmp(name, "time")) return *out = av_num(o->stream ? flv_stream_time(o->stream) : 0), 1;
 	if (o->kind == AVK_SOUND) {
 		if (!_stricmp(name, "duration")) return *out = av_num(o->soundClip ? snd_length((SndClip *)o->soundClip) * 1000 : 0), 1;
-		if (!_stricmp(name, "position")) return *out = av_num(0), 1;
+		if (!_stricmp(name, "position")) return *out = av_num(snd_position(o->sound)), 1;
 	}
 	if (o->kind == AVK_NATIVE && !_stricmp(name, "prototype")) {
 		AvObj *np = av_native_proto(p, o);
@@ -2600,6 +2605,18 @@ static void av_clear_interval(FlPlayer *p, int id) {
 }
 
 /* the intervals that are due run */
+static void av_sound_events(FlPlayer *p) {
+	for (int i = 0; i < SND_MAX_VOICES; i++) {
+		AvObj *o = av_sounding[i];
+		if (!o || (o->sound && snd_playing(o->sound))) continue;
+		av_sounding[i] = NULL;
+		if (!o->sound) continue;
+		o->sound = 0;
+		AvVal r = av_call_method(p, av_obj(o), "onSoundComplete", NULL, 0, 0);
+		av_drop(&r);
+	}
+}
+
 static void av_run_intervals(FlPlayer *p) {
 	for (int i = 0; i < p->nintervals; i++) {
 		AvInterval *iv = &p->intervals[i];
@@ -4145,6 +4162,13 @@ static int av_xml_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args, i
 }
 
 /* Sound objects: sounds of the movie (attachSound by the name it is exported under) and their voices. */
+static void av_sound_watch(AvObj *o) {
+	int free_ = -1;
+	for (int i = 0; i < SND_MAX_VOICES; i++)
+		if (av_sounding[i] == o) return;
+		else if (!av_sounding[i] && free_ < 0) free_ = i;
+	if (free_ >= 0) av_sounding[free_] = o;
+}
 
 static int av_sound_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args, int n, AvVal *ret) {
 	AvProp *vol = av_find(o, "__vol"), *pan = av_find(o, "__pan");
@@ -4157,6 +4181,7 @@ static int av_sound_method(FlPlayer *p, AvObj *o, const char *name, AvVal *args,
 		free(nm);
 	} else if (!_stricmp(name, "start")) {
 		if (o->soundClip) o->sound = snd_play((SndClip *)o->soundClip, n > 0 ? av_tonum(p, args[0]) : 0, n > 1 ? av_toint(p, args[1]) : 1, v / 100, pn / 100);
+		if (o->sound) av_sound_watch(o);
 	} else if (!_stricmp(name, "stop")) {
 		if (o->sound) snd_stop(o->sound);
 		o->sound = 0;

@@ -3197,6 +3197,7 @@ static void flash_player_tick(FlPlayer *p, long long now, int playing) {
 	if (av_nalloc > 200000 && av_nalloc > gc_live) av_gc(p), av_nalloc = 0;
 	flv_tick_all(p, step);
 	av_run_intervals(p);
+	av_sound_events(p);
 	av_poll_keys(p);
 	av_run_queue(p);
 	steps = (int)((now - p->last) / frame);

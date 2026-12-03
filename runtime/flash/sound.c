@@ -507,6 +507,16 @@ static int snd_playing(int voice)
 	return r;
 }
 
+static double snd_position(int voice)
+{
+	SndVoice *v;
+	double r;
+	snd_lock();
+	r = (v = snd_find_voice(voice)) != NULL ? (double)v->pos * 1000 / SND_RATE : 0;
+	snd_unlock();
+	return r;
+}
+
 static void snd_set_volume(int voice, double volume, double pan)
 {
 	SndVoice *v;
