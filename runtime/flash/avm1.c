@@ -2400,8 +2400,9 @@ static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int
 	if (fn.t != AV_OBJ || fn.o->kind != AVK_FUNC || depth > 64) return av_undef();
 	f = fn.o;
 	locals = av_new(p, AVK_OBJECT);
-	argsObj = av_array(p);
-	for (int i = 0; i < n; i++) av_arr_set(p, argsObj, i, args[i]);
+	p->objs = locals->next, av_nalloc--;
+	argsObj = !f->fn2 || f->fnFlags & 0x04 || !(f->fnFlags & 0x08) ? av_array(p) : NULL;
+	for (int i = 0; argsObj && i < n; i++) av_arr_set(p, argsObj, i, args[i]);
 	target = thisv.t == AV_OBJ && thisv.o->kind == AVK_CLIP && thisv.o->clip ? thisv.o->clip : f->fnTarget;
 	for (int i = 0; i < 256; i++) regs[i] = av_undef();
 	if (f->fn2) {
@@ -2449,6 +2450,8 @@ static AvVal av_call(FlPlayer *p, AvVal fn, AvVal thisv, AvVal *args, int n, int
 	av_in_pool = f->fnPool, av_in_npool = f->fnNPool;
 	r = av_exec(p, target, f->fn.code, f->fn.len, locals, regs, nregs, depth + 1);
 	for (int i = 0; i < 256; i++) av_drop(&regs[i]);
+	for (int i = 0; i < locals->np; i++) free(locals->p[i].name), av_drop(&locals->p[i].v);
+	free(locals->p), free(locals);
 	return r;
 }
 
