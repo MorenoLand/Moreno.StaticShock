@@ -19,8 +19,8 @@ def exports(im):
     return [im.base + v for v in values if v and not rva <= v < rva + size]
 
 
-def entry_like(im, a):
-    return im.read(a, 3) in (b"\x55\x89\xe5", b"\x55\x8b\xec") or not a & 15 and im.read(a - 1, 1) in (b"\x90", b"\xcc", b"\xc3", b"\x00")
+def entry_like(im, a, align=15):
+    return im.read(a, 3) in (b"\x55\x89\xe5", b"\x55\x8b\xec") or not a & align and im.read(a - 1, 1) in (b"\x90", b"\xcc", b"\xc3", b"\x00") or not a & align and (im.read(a - 2, 1) == b"\xeb" or im.read(a - 5, 1) == b"\xe9" or im.read(a - 3, 1) == b"\xc2")
 
 
 def pointers(im, inside):
@@ -74,7 +74,7 @@ def discover(im, lo, hi):
                 elif ins.mnemonic in ("ret", "retf", "iretd", "int3", "ud2", "hlt"):
                     break
                 for other in ins.operands:
-                    if ins.mnemonic in ("push", "mov") and other.type == X86_OP_IMM and inside(other.imm) and entry_like(im, other.imm):
+                    if ins.mnemonic in ("push", "mov") and other.type == X86_OP_IMM and inside(other.imm) and entry_like(im, other.imm, 0):
                         seeds.append(other.imm)
                 ea += ins.size
         if seen:
