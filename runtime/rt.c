@@ -315,10 +315,14 @@ static int cmp_ent(const void *k, const void *e)
 
 u32 rt_teb = 0x2E000000u;   /* test driver: the area sits low, where no system DLL is loaded */
 
+#ifdef SS_RECOMP_DRIVER
+void api_dispatch(u32 sentinel);
+#else
 RT_FALLBACK void api_dispatch(u32 sentinel)
 {
     rt_unsup(sentinel, "import called but this build has no API bridge");
 }
+#endif
 
 static int delphi_thunk(u32 target);
 

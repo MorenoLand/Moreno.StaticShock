@@ -1,7 +1,7 @@
 ﻿# difftest.py: run random inputs through each function in Unicorn (original bytes) and through the lifted C (recomp.exe)
 # and compare registers and a CRC of the data/stack/heap regions.
 # usage: difftest.py [--funcs hex,hex] [--tests 3] [--limit N] [--skip-api]
-import csv, os, random, subprocess, sys, zlib, struct
+import csv, json, os, random, subprocess, sys, zlib, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pe_image import Image
 import cfg
@@ -17,7 +17,7 @@ _sysroot = os.environ.get("SS_SYSROOT")
 DRIVER = ([os.path.join(_sysroot, "usr/lib/i386-linux-gnu/ld-linux.so.2"), "--library-path", os.path.join(_sysroot, "usr/lib/i386-linux-gnu")]
           if _sysroot and os.name != "nt" else []) + [RECOMP_EXE]
 try:
-    from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL
+    from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL, UC_HOOK_CODE
     from unicorn.x86_const import *
 except ImportError:
     sys.exit("difftest needs Unicorn: pip install unicorn")
@@ -75,6 +75,18 @@ uc.reg_write(UC_X86_REG_DS, 0x10)
 uc.reg_write(UC_X86_REG_ES, 0x10)
 uc.reg_write(UC_X86_REG_FS, 0x18)
 
+STUBS = 0xFE000000
+table = os.path.join(cfg.DATA, "api_table.json")
+imports = json.load(open(table, encoding="utf-8")) if os.path.exists(table) else []
+imports = imports["imports"] if isinstance(imports, dict) else imports
+stubs = [(int(str(r["ea"]), 16), 0 if r.get("conv") == "cdecl" else 4 * max(r.get("nargs") or 0, 0)) for r in imports][:2048]
+os.environ["SS_STUBS"] = ",".join("%x:%x" % s for s in stubs)
+uc.mem_map(STUBS, 0x10000, UC_PROT_ALL)
+for k, (_, pop) in enumerate(stubs):
+    uc.mem_write(STUBS + 16 * k, bytes([0xB8]) + struct.pack("<I", HEAP + 64 * (k % 512)) + bytes([0x31, 0xC9, 0x31, 0xD2, 0xC2]) + struct.pack("<H", pop))
+stubbed = []
+uc.hook_add(UC_HOOK_CODE, lambda *a: stubbed.append(1), begin=STUBS, end=STUBS + 0xFFFF)
+
 heaps = {}
 def heap_bytes(seed):
     if seed not in heaps:
@@ -130,6 +142,8 @@ def stopped():
 
 def unicorn_run(addr, regs, seed, stack):
     uc.mem_write(DATA_LO, pristine)
+    for k, (slot, _) in enumerate(stubs):
+        uc.mem_write(slot, struct.pack("<I", STUBS + 16 * k))
     uc.mem_write(STK_BASE, bytes(STK_SIZE))
     uc.mem_write(HEAP, heap_bytes(seed))
     for a_, v_ in getattr(stack, 'ov', {}).items():
@@ -176,6 +190,7 @@ def unicorn_run(addr, regs, seed, stack):
 cases = []   # (addr, regs, seed, stack, expected)
 for ea in cands:
     done = 0
+    stubbed.clear()
     for t in range(ntests * 12):
         if done == ntests: break
         profile = 0 if t < ntests else t % 3
@@ -187,6 +202,8 @@ for ea in cands:
             continue
         done += 1
         cases.append((ea, regs, seed, stack, exp))
+    if done and stubbed:
+        print("STUBBED %08x" % ea)
     if not done:
         print("NOCASE %08x %s" % (ea, why.get("last", "")))
 print("unicorn produced %d test cases for %d functions" % (len(cases), len(set(c[0] for c in cases))))

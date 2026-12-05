@@ -412,6 +412,29 @@ static void ct_print_log(void)
 }
 #endif
 
+#ifndef CALLTEST
+static u32 stub_slot[2048], stub_pop[2048], stub_count;
+static void stub_load(void)
+{
+    const char *p = getenv("SS_STUBS");
+    char *e;
+    while (p && *p && stub_count < 2048) {
+        stub_slot[stub_count] = strtoul(p, &e, 16);
+        if (*e != ':') break;
+        stub_pop[stub_count++] = strtoul(e + 1, &e, 16);
+        p = *e == ',' ? e + 1 : e;
+    }
+}
+static void stub_fill(void) { for (u32 k = 0; k < stub_count; ++k) W32(stub_slot[k], 0xFE000000u + 16 * k); }
+void api_dispatch(u32 sentinel)
+{
+    u32 k = (sentinel - 0xFE000000u) / 16;
+    if (k >= stub_count) rt_unsup(sentinel, "an import that is not in the table");
+    r_eax = HEAP + 64 * (k % 512); r_ecx = 0; r_edx = 0;
+    r_esp += 4 + stub_pop[k];
+}
+#endif
+
 #if defined(_WIN32)
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *e)
 {
@@ -503,6 +526,9 @@ int main(int argc, char **argv)
 #endif
         return 77;
     }
+#ifndef CALLTEST
+    stub_load();
+#endif
     pristine = malloc(DATA_HI - DATA_LO);
     memcpy(pristine, (void *)DATA_LO, DATA_HI - DATA_LO);
     FILE *f = fopen(argv[2], "r");
@@ -518,6 +544,9 @@ int main(int argc, char **argv)
         memcpy((void *)DATA_LO, pristine, DATA_HI - DATA_LO);
         memset((void *)STK_BASE, getenv("CT_STKFILL") ? (int)strtoul(getenv("CT_STKFILL"), 0, 16) : 0, STK_SIZE);
         memset((void *)TEB, 0, 0x1000);
+#ifndef CALLTEST
+        stub_fill();
+#endif
         W32(TEB, 0xFFFFFFFFu);
         W32(TEB + 4, STK_TOP + 0x1000);
         W32(TEB + 8, STK_BASE);

@@ -100,7 +100,7 @@ def verify(eas, tests, build):
         elif int(passed.group(1)) != total:
             state, note = "untested", "%s of %d cases compared" % (passed.group(1), total)
         else:
-            state, note = "passed", "%d differential cases match" % total
+            state, note = "passed", "%d differential cases match%s" % (total, ", imports stubbed" if "STUBBED " in out else "")
         if state in ("passed", "mismatch", "unsupported"):
             mark(ea, "verified" if state == "passed" else "blocked", note.splitlines()[0][:300])
         results.append({"address": "0x%08x" % ea, "result": state, "detail": note})
