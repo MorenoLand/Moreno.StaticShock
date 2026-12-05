@@ -199,13 +199,28 @@ def main():
     nt.add_argument("--dir", help="folder that receives build/ and bin/ (default: the movie's folder)")
     wb =sub.add_parser("workbench", help="serve the local function workbench (x86 and Flash)")
     wb.add_argument("args", nargs=argparse.REMAINDER)
+    t = sub.add_parser("inspect", help="identify a target file")
+    t.add_argument("target")
+    t = sub.add_parser("init", help="create a workspace for a target outside the toolkit")
+    t.add_argument("target")
+    t.add_argument("--dir", required=True)
+    t = sub.add_parser("install-skill", help="install the agent skill into a skills folder")
+    t.add_argument("--dir", required=True)
+    sub.add_parser("mcp", help="serve the pipeline over MCP stdio")
     sub.add_parser("build", help="compile and link the host")
     sub.add_parser("all", help="functions + api + lift + build")
     r = sub.add_parser("run", help="run the built host")
     r.add_argument("args", nargs=argparse.REMAINDER)
     args = ap.parse_args()
 
-    if args.cmd == "ida":
+    if args.cmd in ("inspect", "init", "install-skill"):
+        import json
+        import target
+        print(target.install_skill(args.dir) if args.cmd == "install-skill" else json.dumps(target.inspect(args.target) if args.cmd == "inspect" else target.init(args.target, args.dir), indent=1))
+    elif args.cmd == "mcp":
+        import mcp
+        mcp.serve()
+    elif args.cmd == "ida":
         ida()
     elif args.cmd == "analyze":
         cmd = [sys.executable, ROOT / "pipeline" / "analyzer_export.py"]

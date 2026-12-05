@@ -51,6 +51,19 @@ original machine code are used at run time.
 | **Workflow** | Per-function work status and a self-contained HTML progress dashboard. |
 | **Docs** | 25 focused guides: model, lifting, ABI, host, build, debugging, porting, WASM, Delphi, x86-64, naming, evidence, verification. |
 
+## Agent skill
+
+`skills/static-shock` teaches an agent to route a target, work outside the toolkit and verify what it claims.
+
+```
+python static_shock.py install-skill --dir <skills folder>
+python static_shock.py inspect <target>
+python static_shock.py init <target> --dir <workspace>
+python static_shock.py mcp
+```
+
+`mcp` serves `inspect_target`, `init_workspace` and `run_step` over stdio.
+
 ## Pipeline
 
 ```mermaid
