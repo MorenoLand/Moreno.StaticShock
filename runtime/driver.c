@@ -22,8 +22,8 @@ extern u32 rt_unsup_addr;
 extern int rt_unsup_armed;
 int rt_load_image(const char *path);
 
-#define DATA_LO SS_CODE_LO
-#define DATA_HI SS_CODE_HI
+#define DATA_LO (SS_IMAGE_BASE + 0x1000u)
+#define DATA_HI SS_IMAGE_END
 #define STK_BASE 0x0A000000u
 #define STK_SIZE 0x100000u
 #define STK_TOP  0x0A0F0000u

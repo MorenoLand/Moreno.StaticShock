@@ -22,7 +22,7 @@ try:
 except ImportError:
     sys.exit("difftest needs Unicorn: pip install unicorn")
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA_LO, DATA_HI = cfg.CODE_LO, cfg.CODE_HI
+DATA_LO, DATA_HI = cfg.IMAGE_BASE + 0x1000, cfg.IMAGE_END
 STK_BASE, STK_SIZE, STK_TOP = 0x0A000000, 0x100000, 0x0A0F0000
 HEAP, HEAP_SIZE = 0x03000000, 0x10000
 TEB = 0x2E000000
@@ -86,6 +86,9 @@ for k, (_, pop) in enumerate(stubs):
     uc.mem_write(STUBS + 16 * k, bytes([0xB8]) + struct.pack("<I", HEAP + 64 * (k % 512)) + bytes([0x31, 0xC9, 0x31, 0xD2, 0xC2]) + struct.pack("<H", pop))
 stubbed = []
 uc.hook_add(UC_HOOK_CODE, lambda *a: stubbed.append(1), begin=STUBS, end=STUBS + 0xFFFF)
+
+uc.hook_add(UC_HOOK_CODE, lambda *a: uc.emu_stop(), begin=HEAP, end=HEAP + HEAP_SIZE - 1)
+uc.hook_add(UC_HOOK_CODE, lambda *a: uc.emu_stop(), begin=STK_BASE, end=STK_BASE + STK_SIZE - 1)
 
 heaps = {}
 def heap_bytes(seed):
@@ -289,7 +292,7 @@ if "--show" in args:
         sk_ = {"eax ecx edx ebx esi edi ebp esp crc".split().index(r) for r in (opt("--ignore") or "").split(",") if r}
         if p[0] != "OK" or all(int(g, 16) == e for i_, (g, e) in enumerate(zip(p[1:], exp)) if i_ not in sk_):
             continue
-        exp2 = unicorn_run(ea, regs, seed, stack)
+        exp2 = unicorn_run(ea, regs, seed, stack) or exp
         cur = bytes(uc.mem_read(DATA_LO, DATA_HI - DATA_LO))
         ud = {DATA_LO + i: cur[i] for i in range(len(cur)) if cur[i] != pristine[i]}
         hp = bytes(uc.mem_read(HEAP, HEAP_SIZE)); h0 = heap_bytes(seed)
