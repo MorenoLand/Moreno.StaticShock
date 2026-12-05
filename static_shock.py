@@ -13,7 +13,7 @@ import cfg
 
 
 def run(*cmd, cwd=ROOT, env=None):
-    print("+ " + " ".join(str(c) for c in cmd))
+    print("+ " + " ".join(str(c) for c in cmd), file=sys.stderr, flush=True)
     r = subprocess.run([str(c) for c in cmd], cwd=str(cwd), env={**os.environ, **env} if env else None)
     if r.returncode:
         sys.exit(r.returncode)
@@ -207,6 +207,8 @@ def main():
     t = sub.add_parser("install-skill", help="install the agent skill into a skills folder")
     t.add_argument("--dir", required=True)
     sub.add_parser("mcp", help="serve the pipeline over MCP stdio")
+    q = sub.add_parser("fn", help="query and verify functions: fn list|show|mark|check")
+    q.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("build", help="compile and link the host")
     sub.add_parser("all", help="functions + api + lift + build")
     r = sub.add_parser("run", help="run the built host")
@@ -220,6 +222,8 @@ def main():
     elif args.cmd == "mcp":
         import mcp
         mcp.serve()
+    elif args.cmd == "fn":
+        run(sys.executable, ROOT / "pipeline" / "query.py", *args.args)
     elif args.cmd == "ida":
         ida()
     elif args.cmd == "analyze":

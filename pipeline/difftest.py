@@ -61,7 +61,7 @@ uc.mem_map(STK_BASE, STK_SIZE, UC_PROT_ALL)
 uc.mem_map(HEAP, HEAP_SIZE, UC_PROT_ALL)
 uc.mem_map(TEB, 0x1000, UC_PROT_ALL)
 uc.mem_map(SENT & ~0xFFF, 0x1000, UC_PROT_ALL)
-pristine = im.read(DATA_LO, DATA_HI - DATA_LO)
+pristine = bytes(uc.mem_read(DATA_LO, DATA_HI - DATA_LO))
 GDT = 0x02100000
 uc.mem_map(GDT, 0x1000, UC_PROT_ALL)
 def gdt_entry(base, limit, access, flags):

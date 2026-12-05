@@ -8,6 +8,7 @@ import target
 
 STEPS = ("doctor", "ida", "analyze", "functions", "rtti", "lift", "asm", "api", "build", "all", "manifest", "inventory", "verify", "readiness", "progress", "unknowns", "swf", "flash", "native")
 TEXT = {"type": "string"}
+NUMBER = {"type": "integer"}
 
 
 def tool(name, description, props, required):
@@ -18,6 +19,10 @@ TOOLS = [
     tool("inspect_target", "Identify a PE or SWF file and report its route and next steps.", {"path": TEXT}, ["path"]),
     tool("init_workspace", "Create a build workspace for a target outside the toolkit.", {"target": TEXT, "dir": TEXT}, ["target", "dir"]),
     tool("run_step", "Run one pipeline step inside a workspace.", {"workspace": TEXT, "step": {"type": "string", "enum": list(STEPS)}, "args": {"type": "array", "items": TEXT}, "timeout": {"type": "integer"}}, ["workspace", "step"]),
+    tool("list_functions", "Status counts and the matching functions, smallest first.", {"workspace": TEXT, "match": TEXT, "status": TEXT, "limit": NUMBER}, ["workspace"]),
+    tool("get_function", "One function's listing, pseudocode, lifted C, callers and callees.", {"workspace": TEXT, "address": TEXT}, ["workspace", "address"]),
+    tool("mark_function", "Record a function's status and note in the workspace.", {"workspace": TEXT, "address": TEXT, "status": TEXT, "note": TEXT}, ["workspace", "address", "status"]),
+    tool("verify_functions", "Compare original and lifted behaviour on the same inputs and record the result.", {"workspace": TEXT, "addresses": {"type": "array", "items": TEXT}, "tests": NUMBER, "build": {"type": "boolean"}}, ["workspace", "addresses"]),
 ]
 
 
@@ -26,12 +31,24 @@ def call(name, args):
         return json.dumps(target.inspect(args["path"]), indent=1), False
     if name == "init_workspace":
         return json.dumps(target.init(args["target"], args["dir"]), indent=1), False
-    if name != "run_step" or args["step"] not in STEPS:
-        raise ValueError("unknown tool or step")
     ws = Path(args["workspace"]).resolve()
     if ws == target.ROOT or target.ROOT in ws.parents or not (ws / "static_shock.py").is_file():
         raise ValueError("not a workspace: %s" % ws)
-    r = subprocess.run([sys.executable, str(ws / "static_shock.py"), args["step"], *args.get("args", [])], cwd=ws, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=args.get("timeout", 1800))
+    if name == "run_step" and args["step"] in STEPS:
+        cmd = [args["step"], *args.get("args", [])]
+    elif name == "list_functions":
+        cmd = ["fn", "list", "--match=" + args.get("match", ""), "--status=" + args.get("status", ""), "--limit=%d" % args.get("limit", 50)]
+    elif name == "get_function":
+        cmd = ["fn", "show", args["address"]]
+    elif name == "mark_function":
+        cmd = ["fn", "mark", args["address"], args["status"], "--note=" + args.get("note", "")]
+    elif name == "verify_functions":
+        cmd = ["fn", "check", *args["addresses"], "--tests=%d" % args.get("tests", 8), *([] if args.get("build", True) else ["--no-build"])]
+    else:
+        raise ValueError("unknown tool or step")
+    r = subprocess.run([sys.executable, str(ws / "static_shock.py"), *cmd], cwd=ws, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=args.get("timeout", 1800))
+    if name != "run_step" and not r.returncode:
+        return r.stdout, False
     return "exit %d\n%s" % (r.returncode, (r.stdout + r.stderr)[-20000:]), r.returncode != 0
 
 

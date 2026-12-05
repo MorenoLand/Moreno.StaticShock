@@ -62,7 +62,7 @@ python static_shock.py init <target> --dir <workspace>
 python static_shock.py mcp
 ```
 
-`mcp` serves `inspect_target`, `init_workspace` and `run_step` over stdio.
+`mcp` serves `inspect_target`, `init_workspace`, `run_step`, `list_functions`, `get_function`, `mark_function` and `verify_functions` over stdio. In a workspace, `fn check <address>` compares original and lifted behaviour and records the result.
 
 ## Pipeline
 
