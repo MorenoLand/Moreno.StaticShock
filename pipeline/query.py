@@ -94,7 +94,10 @@ def verify(eas, tests, build):
             state, note = "mismatch", out[out.find("MISMATCH"):][:4000]
         elif int(passed.group(3)):
             state, note = "unsupported", "lifted C reached an unsupported path"
-        elif not total or int(passed.group(1)) != total:
+        elif not total:
+            reason = re.search(r"NOCASE [0-9a-f]+ (.*)", out)
+            state, note = "untested", reason.group(1) if reason else "no cases"
+        elif int(passed.group(1)) != total:
             state, note = "untested", "%s of %d cases compared" % (passed.group(1), total)
         else:
             state, note = "passed", "%d differential cases match" % total

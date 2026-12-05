@@ -95,8 +95,11 @@ def heap_bytes(seed):
     return heaps[seed]
 
 rnd = random.Random(12345)
+profile = 0
 def val():
     k = rnd.random()
+    if profile == 1: return HEAP + 4 * rnd.randrange(0, HEAP_SIZE // 8)
+    if profile == 2: return rnd.randrange(0, 24)
     if k < 0.25: return 0
     if k < 0.5: return rnd.randrange(1, 64)
     if k < 0.9: return HEAP + 4 * rnd.randrange(0, HEAP_SIZE // 4 - 64)
@@ -118,6 +121,12 @@ def xm_vals(seed, ea):
 def ov_vals(stack):
     ov = getattr(stack, 'ov', {})
     return [len(ov)] + [x for kv in ov.items() for x in kv] if ov else []
+
+why = {}
+def stopped():
+    at = uc.reg_read(UC_X86_REG_EIP)
+    why["last"] = "faults on the generated inputs or does not return" if any(va <= at < va + max(vs, rs) for _, vs, va, rs, _ in im.secs) else "leaves the image, usually through an import call"
+    return None
 
 def unicorn_run(addr, regs, seed, stack):
     uc.mem_write(DATA_LO, pristine)
@@ -152,9 +161,9 @@ def unicorn_run(addr, regs, seed, stack):
     try:
         uc.emu_start(addr, SENT, count=3000000)
     except UcError:
-        return None
+        return stopped()
     if uc.reg_read(UC_X86_REG_EIP) != SENT:
-        return None
+        return stopped()
     out = [uc.reg_read(r) for r in (UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP)]
     c = zlib.crc32(bytes(uc.mem_read(DATA_LO, DATA_HI - DATA_LO)))
     esp_end = out[7]       # only the live part of the stack counts (the driver does the same): below the final esp is dead
@@ -166,14 +175,20 @@ def unicorn_run(addr, regs, seed, stack):
 
 cases = []   # (addr, regs, seed, stack, expected)
 for ea in cands:
-    for t in range(ntests):
+    done = 0
+    for t in range(ntests * 12):
+        if done == ntests: break
+        profile = 0 if t < ntests else t % 3
         regs = [val() for _ in range(7)]
         seed = rnd.randrange(1, 9)
         stack = GENS[ea](rnd, HEAP) if ea in GENS else [val() for _ in range(8)]
         exp = unicorn_run(ea, regs, seed, stack)
         if exp is None:
             continue
+        done += 1
         cases.append((ea, regs, seed, stack, exp))
+    if not done:
+        print("NOCASE %08x %s" % (ea, why.get("last", "")))
 print("unicorn produced %d test cases for %d functions" % (len(cases), len(set(c[0] for c in cases))))
 
 def run_c(cs):

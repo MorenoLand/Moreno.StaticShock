@@ -235,7 +235,8 @@ def main():
 
     link = [str(cc), "-o", str(host), "@" + str(rsp), "-static-libgcc", "-mconsole"]
     if args.driver:
-        link += ["-Wl,--stack,0x%x" % int(cfg.BUILD_CFG.get("stack", 0x10000000))]
+        link += ["-Wl,--stack,0x%x" % int(cfg.BUILD_CFG.get("stack", 0x10000000)),
+                 "-Wl,--image-base,0x60000000", "-Wl,--disable-dynamicbase"]
     else:
         link += ["-Wl,--image-base,0x%x" % base,
                  "-Wl,--section-start=.guest=0x%x" % guest,
