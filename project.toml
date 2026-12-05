@@ -28,7 +28,7 @@ stack   = 0x10000000
 heap    = 0x10000000
 
 [imports]
-cdecl_modules = ["msvcr80", "msvcp80", "openal32", "freetype6"]
+cdecl_modules = ["msvcrt", "msvcr80", "msvcp80", "openal32", "freetype6"]
 # Import names that are variables, not functions (bound to the real address, never a call sentinel).
 data = []
 libs = ["libkernel32.a", "libuser32.a", "libgdi32.a", "libshell32.a", "libole32.a",

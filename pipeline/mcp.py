@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 import target
 
-STEPS = ("doctor", "ida", "analyze", "functions", "rtti", "lift", "asm", "api", "build", "all", "manifest", "inventory", "verify", "readiness", "progress", "unknowns", "swf", "flash", "native")
+STEPS = ("doctor", "discover", "ida", "analyze", "functions", "rtti", "lift", "asm", "api", "build", "all", "manifest", "inventory", "verify", "readiness", "progress", "unknowns", "swf", "flash", "native")
 TEXT = {"type": "string"}
 NUMBER = {"type": "integer"}
 

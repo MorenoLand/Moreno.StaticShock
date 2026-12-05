@@ -150,6 +150,7 @@ def doctor():
         ok("capstone is installed")
     else:
         fail("capstone is missing: pip install -r requirements.txt")
+    (ok if importlib.util.find_spec("unicorn") else warn)("unicorn (needed by fn check): pip install unicorn")
     gcc = Path(cfg.mingw32()) / "bin" / "i686-w64-mingw32-gcc.exe"
     if gcc.exists() or shutil.which("i686-w64-mingw32-gcc"):
         ok("32-bit MinGW compiler")
@@ -175,6 +176,8 @@ def main():
     a.add_argument("--provider")
     a.add_argument("--function")
     a.add_argument("--no-write", action="store_true")
+    d = sub.add_parser("discover", help="find functions and code ranges without an external analyzer")
+    d.add_argument("--force", action="store_true")
     sub.add_parser("doctor", help="check the project, toolchain and pipeline state")
     sub.add_parser("functions", help="build and classify the function table")
     sub.add_parser("rtti", help="recover MSVC RTTI classes, vtables and vfunc slots")
@@ -235,6 +238,8 @@ def main():
         if args.no_write:
             cmd += ["--no-write"]
         run(*cmd)
+    elif args.cmd == "discover":
+        run(sys.executable, ROOT / "pipeline" / "discover.py", *(["--force"] if args.force else []))
     elif args.cmd == "doctor":
         sys.exit(doctor())
     elif args.cmd == "functions":

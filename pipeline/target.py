@@ -25,9 +25,9 @@ def inspect(path):
             info["error"] = str(error)
             return info
         managed = struct.unpack_from("<I", data, im.opt + (224 if im.is_64 else 208))[0] != 0
-        info.update(kind="pe", arch=im.arch, image_base=hex(im.base), entry=hex(im.entry), image_end=hex(im.base + im.image_size), managed=managed, sections=[s[0] for s in im.secs])
+        info.update(kind="pe", arch=im.arch, image_base=hex(im.base), entry=hex(im.entry), image_end=hex(im.base + im.image_size), managed=managed, sections=[s[0] for s in im.secs], code=[[hex(va), hex(va + vsize)] for name, vsize, va, _, _ in im.secs if im._chars[name] & 0x20000000])
         if im.arch == "x86" and not managed:
-            info.update(route="x86", next=["init", "doctor", "ida | analyze", "all", "run"])
+            info.update(route="x86", next=["init", "doctor", "discover | ida | analyze", "all", "run"])
     return info
 
 
@@ -50,7 +50,7 @@ def init(target, dest):
     values = {"name": '"%s"' % stem}
     if info["route"] == "x86":
         base, end = int(info["image_base"], 16), int(info["image_end"], 16)
-        values.update(exe='"%s"' % source.name, host_exe='"%sHost.exe"' % stem, host_name='"%s"' % stem, image_base=hex(base), entry=info["entry"], code_lo=hex(base + 0x1000), code_hi=info["image_end"], image_end=hex(end))
+        values.update(exe='"%s"' % source.name, host_exe='"%sHost.exe"' % stem, host_name='"%s"' % stem, image_base=hex(base), entry=info["entry"], code_lo=min((c[0] for c in info["code"]), key=lambda v: int(v, 16)), code_hi=max((c[1] for c in info["code"]), key=lambda v: int(v, 16)), image_end=hex(end))
     else:
         values.update(swf='"%s"' % source.name)
     toml = dest / "project.toml"

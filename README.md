@@ -62,6 +62,8 @@ python static_shock.py init <target> --dir <workspace>
 python static_shock.py mcp
 ```
 
+Without IDA or an external analyzer, `discover` builds the function table by recursive descent from the entry point, exports and code pointers.
+
 `mcp` serves `inspect_target`, `init_workspace`, `run_step`, `list_functions`, `get_function`, `mark_function` and `verify_functions` over stdio. In a workspace, `fn check <address>` compares original and lifted behaviour and records the result.
 
 ## Pipeline
