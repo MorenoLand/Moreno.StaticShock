@@ -17,7 +17,7 @@ _sysroot = os.environ.get("SS_SYSROOT")
 DRIVER = ([os.path.join(_sysroot, "usr/lib/i386-linux-gnu/ld-linux.so.2"), "--library-path", os.path.join(_sysroot, "usr/lib/i386-linux-gnu")]
           if _sysroot and os.name != "nt" else []) + [RECOMP_EXE]
 try:
-    from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL, UC_HOOK_CODE
+    from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL, UC_PROT_EXEC, UC_HOOK_CODE
     from unicorn.x86_const import *
 except ImportError:
     sys.exit("difftest needs Unicorn: pip install unicorn")
@@ -81,7 +81,7 @@ imports = json.load(open(table, encoding="utf-8")) if os.path.exists(table) else
 imports = imports["imports"] if isinstance(imports, dict) else imports
 stubs = [(int(str(r["ea"]), 16), 0 if r.get("conv") == "cdecl" else 4 * max(r.get("nargs") or 0, 0)) for r in imports][:2048]
 os.environ["SS_STUBS"] = ",".join("%x:%x" % s for s in stubs)
-uc.mem_map(STUBS, 0x10000, UC_PROT_ALL)
+uc.mem_map(STUBS, 0x10000, UC_PROT_EXEC)
 for k, (_, pop) in enumerate(stubs):
     uc.mem_write(STUBS + 16 * k, bytes([0xB8]) + struct.pack("<I", HEAP + 64 * (k % 512)) + bytes([0x31, 0xC9, 0x31, 0xD2, 0xC2]) + struct.pack("<H", pop))
 stubbed = []
@@ -190,16 +190,25 @@ def unicorn_run(addr, regs, seed, stack):
     c = zlib.crc32(bytes(uc.mem_read(HEAP, HEAP_SIZE)), c)
     return out + [c]
 
+sizes = {int(r["ea"], 16): int(r["size"]) for r in rows}
+def takes_extended(ea):
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+    return any(i.mnemonic == "fld" and i.op_str.startswith("xword") for i in Cs(CS_ARCH_X86, CS_MODE_32).disasm(im.read(ea, sizes[ea]), ea))
+def extended_stack():
+    m = (1 << 63) | rnd.getrandbits(63)
+    return [m & 0xFFFFFFFF, m >> 32, 16383 + rnd.randrange(-20, 40)] + [val() for _ in range(5)]
+
 cases = []   # (addr, regs, seed, stack, expected)
 for ea in cands:
     done = 0
     stubbed.clear()
+    extended = takes_extended(ea)
     for t in range(ntests * 12):
         if done == ntests: break
         profile = 0 if t < ntests else t % 3
         regs = [val() for _ in range(7)]
         seed = rnd.randrange(1, 9)
-        stack = GENS[ea](rnd, HEAP) if ea in GENS else [val() for _ in range(8)]
+        stack = GENS[ea](rnd, HEAP) if ea in GENS else extended_stack() if extended else [val() for _ in range(8)]
         exp = unicorn_run(ea, regs, seed, stack)
         if exp is None:
             continue
