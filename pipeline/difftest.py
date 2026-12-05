@@ -1,7 +1,7 @@
 ﻿# difftest.py: run random inputs through each function in Unicorn (original bytes) and through the lifted C (recomp.exe)
 # and compare registers and a CRC of the data/stack/heap regions.
 # usage: difftest.py [--funcs hex,hex] [--tests 3] [--limit N] [--skip-api]
-import csv, os, random, subprocess, sys, zlib, struct
+import csv, json, os, random, subprocess, sys, zlib, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pe_image import Image
 import cfg
@@ -17,12 +17,12 @@ _sysroot = os.environ.get("SS_SYSROOT")
 DRIVER = ([os.path.join(_sysroot, "usr/lib/i386-linux-gnu/ld-linux.so.2"), "--library-path", os.path.join(_sysroot, "usr/lib/i386-linux-gnu")]
           if _sysroot and os.name != "nt" else []) + [RECOMP_EXE]
 try:
-    from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL
+    from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL, UC_PROT_EXEC, UC_HOOK_CODE
     from unicorn.x86_const import *
 except ImportError:
     sys.exit("difftest needs Unicorn: pip install unicorn")
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA_LO, DATA_HI = cfg.CODE_LO, cfg.CODE_HI
+DATA_LO, DATA_HI = cfg.IMAGE_BASE + 0x1000, cfg.IMAGE_END
 STK_BASE, STK_SIZE, STK_TOP = 0x0A000000, 0x100000, 0x0A0F0000
 HEAP, HEAP_SIZE = 0x03000000, 0x10000
 TEB = 0x2E000000
@@ -42,7 +42,7 @@ rows = list(csv.DictReader(open(os.path.join(cfg.DATA, "functions.tsv"), encodin
 rows = [r for r in rows if not r["category"].startswith("themida") and r["category"] != "other"]
 names = {int(r["ea"], 16): r["name"] for r in rows}
 unsup = set()
-for l in open(os.path.join(cfg.BUILD_OUT, "unsupported.txt")):
+for l in open(os.path.join(cfg.SRC, "unsupported.txt")):
     unsup.add(int(l.split()[0], 16))
 cands = [int(r["ea"], 16) for r in rows if int(r["ea"], 16) not in unsup and int(r["size"]) > 0]
 if only:
@@ -61,7 +61,7 @@ uc.mem_map(STK_BASE, STK_SIZE, UC_PROT_ALL)
 uc.mem_map(HEAP, HEAP_SIZE, UC_PROT_ALL)
 uc.mem_map(TEB, 0x1000, UC_PROT_ALL)
 uc.mem_map(SENT & ~0xFFF, 0x1000, UC_PROT_ALL)
-pristine = im.read(DATA_LO, DATA_HI - DATA_LO)
+pristine = bytes(uc.mem_read(DATA_LO, DATA_HI - DATA_LO))
 GDT = 0x02100000
 uc.mem_map(GDT, 0x1000, UC_PROT_ALL)
 def gdt_entry(base, limit, access, flags):
@@ -74,6 +74,21 @@ uc.reg_write(UC_X86_REG_SS, 0x10)
 uc.reg_write(UC_X86_REG_DS, 0x10)
 uc.reg_write(UC_X86_REG_ES, 0x10)
 uc.reg_write(UC_X86_REG_FS, 0x18)
+
+STUBS = 0xFE000000
+table = os.path.join(cfg.DATA, "api_table.json")
+imports = json.load(open(table, encoding="utf-8")) if os.path.exists(table) else []
+imports = imports["imports"] if isinstance(imports, dict) else imports
+stubs = [(int(str(r["ea"]), 16), 0 if r.get("conv") == "cdecl" else 4 * max(r.get("nargs") or 0, 0)) for r in imports][:2048]
+os.environ["SS_STUBS"] = ",".join("%x:%x" % s for s in stubs)
+uc.mem_map(STUBS, 0x10000, UC_PROT_EXEC)
+for k, (_, pop) in enumerate(stubs):
+    uc.mem_write(STUBS + 16 * k, bytes([0xB8]) + struct.pack("<I", HEAP + 64 * (k % 512)) + bytes([0x31, 0xC9, 0x31, 0xD2, 0xC2]) + struct.pack("<H", pop))
+stubbed = []
+uc.hook_add(UC_HOOK_CODE, lambda *a: stubbed.append(1), begin=STUBS, end=STUBS + 0xFFFF)
+
+uc.hook_add(UC_HOOK_CODE, lambda *a: uc.emu_stop(), begin=HEAP, end=HEAP + HEAP_SIZE - 1)
+uc.hook_add(UC_HOOK_CODE, lambda *a: uc.emu_stop(), begin=STK_BASE, end=STK_BASE + STK_SIZE - 1)
 
 heaps = {}
 def heap_bytes(seed):
@@ -95,8 +110,11 @@ def heap_bytes(seed):
     return heaps[seed]
 
 rnd = random.Random(12345)
+profile = 0
 def val():
     k = rnd.random()
+    if profile == 1: return HEAP + 4 * rnd.randrange(0, HEAP_SIZE // 8)
+    if profile == 2: return rnd.randrange(0, 24)
     if k < 0.25: return 0
     if k < 0.5: return rnd.randrange(1, 64)
     if k < 0.9: return HEAP + 4 * rnd.randrange(0, HEAP_SIZE // 4 - 64)
@@ -119,8 +137,16 @@ def ov_vals(stack):
     ov = getattr(stack, 'ov', {})
     return [len(ov)] + [x for kv in ov.items() for x in kv] if ov else []
 
+why = {}
+def stopped():
+    at = uc.reg_read(UC_X86_REG_EIP)
+    why["last"] = "faults on the generated inputs or does not return" if any(va <= at < va + max(vs, rs) for _, vs, va, rs, _ in im.secs) else "leaves the image, usually through an import call"
+    return None
+
 def unicorn_run(addr, regs, seed, stack):
     uc.mem_write(DATA_LO, pristine)
+    for k, (slot, _) in enumerate(stubs):
+        uc.mem_write(slot, struct.pack("<I", STUBS + 16 * k))
     uc.mem_write(STK_BASE, bytes(STK_SIZE))
     uc.mem_write(HEAP, heap_bytes(seed))
     for a_, v_ in getattr(stack, 'ov', {}).items():
@@ -145,16 +171,16 @@ def unicorn_run(addr, regs, seed, stack):
     for sr, sv in ((UC_X86_REG_CS, 0x08), (UC_X86_REG_SS, 0x10), (UC_X86_REG_DS, 0x10), (UC_X86_REG_ES, 0x10), (UC_X86_REG_FS, 0x18)):
         uc.reg_write(sr, sv)
     try:
-        uc.reg_write(UC_X86_REG_FPCW, 0x37F)
+        uc.reg_write(UC_X86_REG_FPCW, 0x27F)
         uc.reg_write(UC_X86_REG_FPSW, 0)
     except Exception:
         pass
     try:
         uc.emu_start(addr, SENT, count=3000000)
     except UcError:
-        return None
+        return stopped()
     if uc.reg_read(UC_X86_REG_EIP) != SENT:
-        return None
+        return stopped()
     out = [uc.reg_read(r) for r in (UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP)]
     c = zlib.crc32(bytes(uc.mem_read(DATA_LO, DATA_HI - DATA_LO)))
     esp_end = out[7]       # only the live part of the stack counts (the driver does the same): below the final esp is dead
@@ -164,16 +190,34 @@ def unicorn_run(addr, regs, seed, stack):
     c = zlib.crc32(bytes(uc.mem_read(HEAP, HEAP_SIZE)), c)
     return out + [c]
 
+sizes = {int(r["ea"], 16): int(r["size"]) for r in rows}
+def takes_extended(ea):
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+    return any(i.mnemonic == "fld" and i.op_str.startswith("xword") for i in Cs(CS_ARCH_X86, CS_MODE_32).disasm(im.read(ea, sizes[ea]), ea))
+def extended_stack():
+    m = (1 << 63) | rnd.getrandbits(63)
+    return [m & 0xFFFFFFFF, m >> 32, 16383 + rnd.randrange(-20, 40)] + [val() for _ in range(5)]
+
 cases = []   # (addr, regs, seed, stack, expected)
 for ea in cands:
-    for t in range(ntests):
+    done = 0
+    stubbed.clear()
+    extended = takes_extended(ea)
+    for t in range(ntests * 12):
+        if done == ntests: break
+        profile = 0 if t < ntests else t % 3
         regs = [val() for _ in range(7)]
         seed = rnd.randrange(1, 9)
-        stack = GENS[ea](rnd, HEAP) if ea in GENS else [val() for _ in range(8)]
+        stack = GENS[ea](rnd, HEAP) if ea in GENS else extended_stack() if extended else [val() for _ in range(8)]
         exp = unicorn_run(ea, regs, seed, stack)
         if exp is None:
             continue
+        done += 1
         cases.append((ea, regs, seed, stack, exp))
+    if done and stubbed:
+        print("STUBBED %08x" % ea)
+    if not done:
+        print("NOCASE %08x %s" % (ea, why.get("last", "")))
 print("unicorn produced %d test cases for %d functions" % (len(cases), len(set(c[0] for c in cases))))
 
 def run_c(cs):
@@ -257,7 +301,7 @@ if "--show" in args:
         sk_ = {"eax ecx edx ebx esi edi ebp esp crc".split().index(r) for r in (opt("--ignore") or "").split(",") if r}
         if p[0] != "OK" or all(int(g, 16) == e for i_, (g, e) in enumerate(zip(p[1:], exp)) if i_ not in sk_):
             continue
-        exp2 = unicorn_run(ea, regs, seed, stack)
+        exp2 = unicorn_run(ea, regs, seed, stack) or exp
         cur = bytes(uc.mem_read(DATA_LO, DATA_HI - DATA_LO))
         ud = {DATA_LO + i: cur[i] for i in range(len(cur)) if cur[i] != pristine[i]}
         hp = bytes(uc.mem_read(HEAP, HEAP_SIZE)); h0 = heap_bytes(seed)

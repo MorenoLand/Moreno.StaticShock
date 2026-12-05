@@ -38,7 +38,7 @@ def main():
     files = [ROOT / "runtime" / "rt.c", ROOT / "runtime" / "wasm" / "api.c",
              ROOT / "runtime" / "wasm" / "special.c", ROOT / "runtime" / "wasm" / "sys.c",
              ROOT / "tests" / "wasm" / "host_test.c"]
-    cmd = [str(cc), "-O1", "-g", "-w",
+    cmd = [str(cc), "-O1", "-g", "-w"] + build_wasm.required_cflags() + [
            "-I" + str(ROOT / "runtime"), "-I" + str(ROOT / "runtime" / "wasm"),
            "-I" + str(ROOT / "build" / "wasm")]
     cmd += [str(f) for f in files]

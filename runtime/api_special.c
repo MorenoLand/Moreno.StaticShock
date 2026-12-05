@@ -10,7 +10,7 @@
 enum {
     S_NONE, S_GETMODULEHANDLE, S_GETPROCADDRESS, S_LOADLIBRARY, S_REGISTERCLASS, S_REGISTERCLASSEX, S_SETTIMER,
     S_CREATETHREAD, S_SETWINDOWLONG, S_GETWINDOWLONG, S_GETCLASSINFO, S_CALLWINDOWPROC, S_SETUNHANDLED, S_RAISE, S_UNWIND, S_WGLGETPROC, S_DIALOG, S_FLSALLOC, S_GETMODULEFILENAME, S_ENUMWINDOWS, S_ENUMCHILD, S_ENUMTHREAD,
-    S_CREATEFILE, S_WRITEFILE, S_CLOSEHANDLE, S_SWAPBUFFERS, S_INITTERM, S_INITTERM_E, S_GETMALLOC, S_QSORT, S_BEGINTHREAD, S_BEGINTHREADEX, S_ENDTHREAD, S_BSEARCH, S_CIPOW, S_SETDIBITS, S_MATHFP,
+    S_CREATEFILE, S_WRITEFILE, S_CLOSEHANDLE, S_SWAPBUFFERS, S_INITTERM, S_INITTERM_E, S_GETMALLOC, S_QSORT, S_BEGINTHREAD, S_BEGINTHREADEX, S_ENDTHREAD, S_BSEARCH, S_CIPOW, S_SETDIBITS, S_MATHFP, S_ONEXIT,
     S_ENUMFONTEX, S_ENUMFONT, S_FILEDIALOG
 };
 
@@ -28,6 +28,7 @@ static const struct { const char *name; int id; } specials[] = {
     {"EnumDisplayMonitors", S_ENUMFONT},
     {"CreateFileA", S_CREATEFILE}, {"WriteFile", S_WRITEFILE}, {"CloseHandle", S_CLOSEHANDLE}, {"SwapBuffers", S_SWAPBUFFERS}, {"wglSwapBuffers", S_SWAPBUFFERS},
     {"_initterm", S_INITTERM}, {"_initterm_e", S_INITTERM_E},
+    {"atexit", S_ONEXIT}, {"_onexit", S_ONEXIT}, {"__dllonexit", S_ONEXIT},
     {"SHGetMalloc", S_GETMALLOC}, {"qsort", S_QSORT}, {"bsearch", S_BSEARCH}, {"SetDIBitsToDevice", S_SETDIBITS},  {"_CIpow", S_CIPOW}, {"_CIlog", S_CIPOW}, {"_CIexp", S_CIPOW}, {"_CIsqrt", S_CIPOW}, {"_CIsin", S_CIPOW}, {"_CIcos", S_CIPOW}, {"_CItan", S_CIPOW}, {"_CIatan", S_CIPOW}, {"_beginthread", S_BEGINTHREAD}, {"_beginthreadex", S_BEGINTHREADEX}, {"_endthread", S_ENDTHREAD}, {"_endthreadex", S_ENDTHREAD},
     {"ldexp", S_MATHFP}, {"frexp", S_MATHFP}, {"modf", S_MATHFP}, {"fmod", S_MATHFP}, {"atof", S_MATHFP}, {"ceil", S_MATHFP}, {"cos", S_MATHFP}, {"fabs", S_MATHFP}, {"floor", S_MATHFP}, {"log10", S_MATHFP}, {"sin", S_MATHFP}, {"sqrt", S_MATHFP}, {"pow", S_MATHFP}, {"exp", S_MATHFP}, {"log", S_MATHFP}, {"atan2", S_MATHFP},
 };
@@ -171,10 +172,20 @@ static u32 __stdcall imalloc_stub(void *a)
 }
 
 /* wrap a real function pointer returned to the guest so that guest code can call it (stdcall, nargs known by name) */
+static int is_crt_fn(FARPROC fn)
+{
+    HMODULE m;
+    char path[MAX_PATH];
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)fn, &m) || !GetModuleFileNameA(m, path, sizeof path)) return 0;
+    const char *base = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+    return !_strnicmp(base, "msvcr", 5) || !_strnicmp(base, "ucrtbase", 8);
+}
+
 static u32 wrap_host_fn(const char *module, const char *name, FARPROC fn)
 {
     int n = name_nargs(name);
-    u32 s = api_add(module, _strdup(name), fn, n, 0);
+    int crt = n < 0 && is_crt_fn(fn);
+    u32 s = api_add(module, _strdup(name), fn, crt ? 4 : n, crt);
     api_tab[(s - 0xFE000000u) >> 4].special = api_special_id(name);      /* e.g. FlsAlloc takes a guest callback */
     return s;
 }
@@ -475,6 +486,12 @@ u64 api_special(int id, ApiEnt *e, u32 *a)
         FPOP();
         FPUSH(r);
         return 0;
+    }
+    case S_ONEXIT: {
+        u32 b[3] = { a[0] ? rt_tramp(a[0], 0) : 0, 0, 0 };
+        if (!strcmp(e->name, "__dllonexit")) b[1] = a[1], b[2] = a[2];
+        u64 r = api_call_real(e, b);
+        return !strcmp(e->name, "atexit") ? r : (u32)r ? a[0] : 0;
     }
     case S_BSEARCH: {
         u32 key = a[0], base = a[1], num = a[2], width = a[3], cmp = a[4];

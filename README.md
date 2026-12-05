@@ -1,4 +1,4 @@
-﻿# Static recompilation pipeline for PE programs
+﻿This is a static recompilation pipeline that turns PE programs and Flash (SWF) movies into native builds.
 
 <p align="center">
   <img src="assets/banner-v5.svg" alt="Static Shock: PE to C to native" width="100%">
@@ -50,6 +50,21 @@ original machine code are used at run time.
 | **Evidence** | Target manifest, machine-readable inventory, claim schema, unknowns registry and a fail-closed readiness report. |
 | **Workflow** | Per-function work status and a self-contained HTML progress dashboard. |
 | **Docs** | 25 focused guides: model, lifting, ABI, host, build, debugging, porting, WASM, Delphi, x86-64, naming, evidence, verification. |
+
+## Agent skill
+
+`skills/static-shock` teaches an agent to route a target, work outside the toolkit and verify what it claims.
+
+```
+python static_shock.py install-skill --dir <skills folder>
+python static_shock.py inspect <target>
+python static_shock.py init <target> --dir <workspace>
+python static_shock.py mcp
+```
+
+Without IDA or an external analyzer, `discover` builds the function table by recursive descent from the entry point, exports and code pointers.
+
+`mcp` serves `inspect_target`, `init_workspace`, `run_step`, `list_functions`, `get_function`, `mark_function` and `verify_functions` over stdio. In a workspace, `fn check <address>` compares original and lifted behaviour and records the result.
 
 ## Pipeline
 
@@ -186,6 +201,31 @@ listed, never stubbed.
 - Native Windows x86-32 is the supported host. The wasm32 host layer is implemented and tested
   headlessly, but ships no Win32 import emulation: each port implements `wasm_lookup()` and missing
   imports abort with `module!name`. See `docs/12-wasm.md`.
+
+## Flash to native
+
+```
+python static_shock.py native movie.swf --title "Title" --dir out
+```
+
+Output: `bin/<movie>.exe` under `--dir` (default: the movie's folder, never the toolkit), with no SWF inside and no external player. Needs gcc (MinGW-w64; set `SS_CC` if it is not on PATH).
+
+Steps run by `native`: `pipeline/avm1_lift.py` lifts ActionScript to C; the harness (`runtime/flash/harness.c`, silent) dumps the parsed movie (`FLASH_SNAP`, format in `runtime/flash/snap.c`); `pipeline/rip_res.py` turns the dump into a header; `runtime/flash/player.c` is built with `-DFL_LIFTED_C` and `-DFL_SNAP_C`. `-DSND_NULL` builds a muted exe.
+
+`python static_shock.py flash movie.swf <frames>` runs the headless harness and prints a frame hash. `FLASH_INPUT="tick:kind:a:b,..."` scripts input (kind 0 key, 1 move, 2 press, 3 release).
+
+### State (branch `lifter-conformance`, pull request 6)
+
+Verified at commit 1e2690e: snapshot build and parsed build give the same frame hash at frame 1700; two snapshot dumps are byte-identical; the exe starts and renders the main menu; a muted scripted copy drew 28-45 frames/s at the menu and 34+ at level select. Test movie hash with input `1300:1:321:226,1305:2:321:226,1308:3:321:226` at 1700 frames: `e1888b959585b728`.
+
+Next, in order:
+
+1. Done: the snapshot is embedded zlib-compressed and lifted statements call shared helpers; the exe is 14.4 MB with an unchanged frame hash.
+2. Split the lifted C into several translation units, compile them and the snapshot in parallel, and reuse objects when the movie is unchanged. One `gcc` run currently takes about 3 minutes, one core and over 3 GB.
+3. Reduce `.text` (about 25 MB of lifted code at `-O1`).
+4. Check gameplay (HUD, frame rate) on the shipped exe with sound.
+5. Level-select image difference against the reference capture was 6.28 mean (target under 5), measured with glyph antialiasing (`fl_aa`), which is off by default.
+6. Unreachable AVM1 objects are collected between ticks (`runtime/flash/gc.c`), and calls free their locals on return, so a 9000-tick run collects once, pausing about 0.3 s. Removing the pause needs precise roots and incremental marking. Objects holding bitmaps, streams, sounds or clips are always kept.
 
 ## Community
 

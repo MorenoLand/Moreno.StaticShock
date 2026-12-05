@@ -22,8 +22,8 @@ extern u32 rt_unsup_addr;
 extern int rt_unsup_armed;
 int rt_load_image(const char *path);
 
-#define DATA_LO SS_CODE_LO
-#define DATA_HI SS_CODE_HI
+#define DATA_LO (SS_IMAGE_BASE + 0x1000u)
+#define DATA_HI SS_IMAGE_END
 #define STK_BASE 0x0A000000u
 #define STK_SIZE 0x100000u
 #define STK_TOP  0x0A0F0000u
@@ -39,6 +39,7 @@ static u32 ct_mode;
 
 static unsigned char *pristine;
 static u32 crc_tab[256];
+u32 rt_tls_start, rt_tls_end, rt_tls_zero, rt_tls_index_addr;
 
 static void crc_init(void)
 {
@@ -411,6 +412,29 @@ static void ct_print_log(void)
 }
 #endif
 
+#ifndef CALLTEST
+static u32 stub_slot[2048], stub_pop[2048], stub_count;
+static void stub_load(void)
+{
+    const char *p = getenv("SS_STUBS");
+    char *e;
+    while (p && *p && stub_count < 2048) {
+        stub_slot[stub_count] = strtoul(p, &e, 16);
+        if (*e != ':') break;
+        stub_pop[stub_count++] = strtoul(e + 1, &e, 16);
+        p = *e == ',' ? e + 1 : e;
+    }
+}
+static void stub_fill(void) { for (u32 k = 0; k < stub_count; ++k) W32(stub_slot[k], 0xFE000000u + 16 * k); }
+void api_dispatch(u32 sentinel)
+{
+    u32 k = (sentinel - 0xFE000000u) / 16;
+    if (k >= stub_count) rt_unsup(sentinel, "an import that is not in the table");
+    r_eax = HEAP + 64 * (k % 512); r_ecx = 0; r_edx = 0;
+    r_esp += 4 + stub_pop[k];
+}
+#endif
+
 #if defined(_WIN32)
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *e)
 {
@@ -502,6 +526,9 @@ int main(int argc, char **argv)
 #endif
         return 77;
     }
+#ifndef CALLTEST
+    stub_load();
+#endif
     pristine = malloc(DATA_HI - DATA_LO);
     memcpy(pristine, (void *)DATA_LO, DATA_HI - DATA_LO);
     FILE *f = fopen(argv[2], "r");
@@ -517,6 +544,9 @@ int main(int argc, char **argv)
         memcpy((void *)DATA_LO, pristine, DATA_HI - DATA_LO);
         memset((void *)STK_BASE, getenv("CT_STKFILL") ? (int)strtoul(getenv("CT_STKFILL"), 0, 16) : 0, STK_SIZE);
         memset((void *)TEB, 0, 0x1000);
+#ifndef CALLTEST
+        stub_fill();
+#endif
         W32(TEB, 0xFFFFFFFFu);
         W32(TEB + 4, STK_TOP + 0x1000);
         W32(TEB + 8, STK_BASE);
@@ -551,7 +581,7 @@ int main(int argc, char **argv)
         r_esp = STK_TOP;
         for (int i = (int)nargs - 1; i >= 0; --i) { r_esp -= 4; W32(r_esp, v[10 + i]); }
         r_esp -= 4; W32(r_esp, SENT);
-        memset(fpr, 0, sizeof fpr); ftop = 0; fsw = 0; fcw = 0x27F; mxcsr = 0x1F80;      /* the x87 state of a new Windows process: empty, 53-bit precision */
+        memset(fpr, 0, sizeof fpr); rt_fpu_reset();      /* the x87 state of a new Windows process: empty, 53-bit precision */
         for (int k = 0; k < 32; ++k) xmm[k / 4].d[k % 4] = (u32)v[10 + nargs + k];
         rt_unsup_armed = 1;
         if (setjmp(rt_unsup_jmp)) {

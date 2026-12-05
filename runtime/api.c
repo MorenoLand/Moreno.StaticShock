@@ -44,14 +44,15 @@ typedef struct {
 static __thread ThreadState *ts_self;
 #endif
 
-typedef struct { u32 eax, ecx, edx, ebx, esp, ebp, esi, edi, teb; } Cpu;
+typedef struct { u32 eax, ecx, edx, ebx, esp, ebp, esi, edi, teb, mxcsr; u16 fcw; } Cpu;
 static void cpu_save(Cpu *c)
 {
-    c->eax = r_eax; c->ecx = r_ecx; c->edx = r_edx; c->ebx = r_ebx; c->esp = r_esp; c->ebp = r_ebp; c->esi = r_esi; c->edi = r_edi; c->teb = rt_teb;
+    c->eax = r_eax; c->ecx = r_ecx; c->edx = r_edx; c->ebx = r_ebx; c->esp = r_esp; c->ebp = r_ebp; c->esi = r_esi; c->edi = r_edi; c->teb = rt_teb; c->mxcsr = mxcsr; c->fcw = fcw;
 }
 static void cpu_load(const Cpu *c)
 {
-    r_eax = c->eax; r_ecx = c->ecx; r_edx = c->edx; r_ebx = c->ebx; r_esp = c->esp; r_ebp = c->ebp; r_esi = c->esi; r_edi = c->edi; rt_teb = c->teb;
+    r_eax = c->eax; r_ecx = c->ecx; r_edx = c->edx; r_ebx = c->ebx; r_esp = c->esp; r_ebp = c->ebp; r_esi = c->esi; r_edi = c->edi; rt_teb = c->teb; mxcsr = c->mxcsr; fcw = c->fcw;
+    rt_fpu_adopt(rt_fpu_host());
 }
 
 #if defined(_WIN32)
@@ -235,6 +236,7 @@ static u32 __cdecl host_cb(u32 idx, u32 *args)
     Tramp *t = &tramps[idx];
     Cpu keep;
     cpu_save(&keep);
+    rt_fpu_adopt(rt_fpu_host());
     if (ts->in_api) {
         r_esp = ts->saved_esp - 0x100;
     } else {
@@ -321,6 +323,7 @@ static void *guest_thread_main(void *p)
     ThreadState *ts = rt_thread();
     rt_teb = ts->teb;
     r_esp = ts->stack_top;
+    rt_fpu_reset();
     u32 res = gcall(st.fn, 0, 0, 1, st.param);
     gil_leave();
 #if defined(_WIN32)
@@ -512,6 +515,7 @@ void api_dispatch(u32 sentinel)
         ts->in_api--;
         cpu_load(&keep);
     }
+    rt_fpu_adopt(rt_fpu_host());
     {   /* RECOMP_LOGAPI=Name,module,...: show those calls and their results (for a Shell_NotifyIconA call also its NOTIFYICONDATA) */
         static const char *logapi = (const char *)1;
         if (logapi == (const char *)1) logapi = getenv("RECOMP_LOGAPI");
@@ -656,6 +660,7 @@ u32 rt_guest_thread_run(u32 fn, u32 param)
     ThreadState *ts = rt_thread();
     rt_teb = ts->teb;
     r_esp = ts->stack_top;
+    rt_fpu_reset();
     u32 res = gcall(fn, 0, 0, 1, param);
     gil_leave();
     return res;

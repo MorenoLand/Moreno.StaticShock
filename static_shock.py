@@ -12,9 +12,9 @@ sys.path.insert(0, str(ROOT / "pipeline"))
 import cfg
 
 
-def run(*cmd, cwd=ROOT):
-    print("+ " + " ".join(str(c) for c in cmd))
-    r = subprocess.run([str(c) for c in cmd], cwd=str(cwd))
+def run(*cmd, cwd=ROOT, env=None):
+    print("+ " + " ".join(str(c) for c in cmd), file=sys.stderr, flush=True)
+    r = subprocess.run([str(c) for c in cmd], cwd=str(cwd), env={**os.environ, **env} if env else None)
     if r.returncode:
         sys.exit(r.returncode)
 
@@ -50,6 +50,28 @@ def api():
 
 def build():
     run(sys.executable, ROOT / "build.py")
+
+
+def flash(argv):
+    cc = os.environ.get("SS_CC") or shutil.which("gcc") or sys.exit("gcc not found; set SS_CC")
+    exe = ROOT / "bin" / "flashrun.exe"
+    exe.parent.mkdir(exist_ok=True)
+    run(cc, "-w", "-O1", ROOT / "runtime" / "flash" / "harness.c", "-o", exe, "-lwinmm", "-lgdi32", "-luser32")
+    run(exe, *argv)
+
+
+def native(swf, title, dest):
+    cc = os.environ.get("SS_CC") or shutil.which("gcc") or sys.exit("gcc not found; set SS_CC")
+    swf = Path(swf).resolve()
+    base = Path(dest).resolve() if dest else swf.parent
+    out, bld = base / "bin", base / "build"
+    out.mkdir(parents=True, exist_ok=True), bld.mkdir(parents=True, exist_ok=True)
+    run(sys.executable, ROOT / "pipeline" / "avm1_lift.py", swf, "--out", bld / (swf.stem + "_lifted.c"))
+    dump, rip = bld / (swf.stem + "_rip.exe"), bld / (swf.stem + "_snap.bin")
+    run(cc, "-w", "-O1", "-DSND_NULL", ROOT / "runtime" / "flash" / "harness.c", "-o", dump, "-lwinmm", "-lgdi32", "-luser32")
+    run(dump, swf, "5", env={"FLASH_SNAP": str(rip)})
+    run(sys.executable, ROOT / "pipeline" / "rip_res.py", rip, bld / (swf.stem + "_snap.h"))
+    run(cc, "-w", "-O1", "-mwindows", "-I" + str(bld), '-DFL_LIFTED_C="%s_lifted.c"' % swf.stem, '-DFL_SNAP_C="%s_snap.h"' % swf.stem, '-DFL_TITLE="%s"' % (title or swf.stem), ROOT / "runtime" / "flash" / "player.c", "-o", out / (swf.stem + ".exe"), "-lwinmm", "-lgdi32", "-luser32")
 
 
 def verify():
@@ -128,6 +150,7 @@ def doctor():
         ok("capstone is installed")
     else:
         fail("capstone is missing: pip install -r requirements.txt")
+    (ok if importlib.util.find_spec("unicorn") else warn)("unicorn (needed by fn check): pip install unicorn")
     gcc = Path(cfg.mingw32()) / "bin" / "i686-w64-mingw32-gcc.exe"
     if gcc.exists() or shutil.which("i686-w64-mingw32-gcc"):
         ok("32-bit MinGW compiler")
@@ -153,6 +176,8 @@ def main():
     a.add_argument("--provider")
     a.add_argument("--function")
     a.add_argument("--no-write", action="store_true")
+    d = sub.add_parser("discover", help="find functions and code ranges without an external analyzer")
+    d.add_argument("--force", action="store_true")
     sub.add_parser("doctor", help="check the project, toolchain and pipeline state")
     sub.add_parser("functions", help="build and classify the function table")
     sub.add_parser("rtti", help="recover MSVC RTTI classes, vtables and vfunc slots")
@@ -168,13 +193,41 @@ def main():
     p.add_argument("args", nargs=argparse.REMAINDER)
     u = sub.add_parser("unknowns", help="record or resolve open questions")
     u.add_argument("args", nargs=argparse.REMAINDER)
+    sub.add_parser("swf", help="export a SWF with FFDec and register its functions")
+    fl = sub.add_parser("flash", help="build the headless Flash player and run a SWF: flash movie.swf [frames]")
+    fl.add_argument("args", nargs=argparse.REMAINDER)
+    nt = sub.add_parser("native", help="recompile a SWF's scripts to C and build a standalone player exe: native movie.swf [--title T] [--dir D]")
+    nt.add_argument("swf")
+    nt.add_argument("--title")
+    nt.add_argument("--dir", help="folder that receives build/ and bin/ (default: the movie's folder)")
+    wb =sub.add_parser("workbench", help="serve the local function workbench (x86 and Flash)")
+    wb.add_argument("args", nargs=argparse.REMAINDER)
+    t = sub.add_parser("inspect", help="identify a target file")
+    t.add_argument("target")
+    t = sub.add_parser("init", help="create a workspace for a target outside the toolkit")
+    t.add_argument("target")
+    t.add_argument("--dir", required=True)
+    t = sub.add_parser("install-skill", help="install the agent skill into a skills folder")
+    t.add_argument("--dir", required=True)
+    sub.add_parser("mcp", help="serve the pipeline over MCP stdio")
+    q = sub.add_parser("fn", help="query and verify functions: fn list|show|mark|check")
+    q.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("build", help="compile and link the host")
     sub.add_parser("all", help="functions + api + lift + build")
     r = sub.add_parser("run", help="run the built host")
     r.add_argument("args", nargs=argparse.REMAINDER)
     args = ap.parse_args()
 
-    if args.cmd == "ida":
+    if args.cmd in ("inspect", "init", "install-skill"):
+        import json
+        import target
+        print(target.install_skill(args.dir) if args.cmd == "install-skill" else json.dumps(target.inspect(args.target) if args.cmd == "inspect" else target.init(args.target, args.dir), indent=1))
+    elif args.cmd == "mcp":
+        import mcp
+        mcp.serve()
+    elif args.cmd == "fn":
+        run(sys.executable, ROOT / "pipeline" / "query.py", *args.args)
+    elif args.cmd == "ida":
         ida()
     elif args.cmd == "analyze":
         cmd = [sys.executable, ROOT / "pipeline" / "analyzer_export.py"]
@@ -185,6 +238,8 @@ def main():
         if args.no_write:
             cmd += ["--no-write"]
         run(*cmd)
+    elif args.cmd == "discover":
+        run(sys.executable, ROOT / "pipeline" / "discover.py", *(["--force"] if args.force else []))
     elif args.cmd == "doctor":
         sys.exit(doctor())
     elif args.cmd == "functions":
@@ -212,6 +267,14 @@ def main():
         run(sys.executable, ROOT / "pipeline" / "progress.py", *args.args)
     elif args.cmd == "unknowns":
         run(sys.executable, ROOT / "pipeline" / "unknowns.py", *args.args)
+    elif args.cmd == "workbench":
+        run(sys.executable, ROOT / "pipeline" / "workbench.py", *args.args)
+    elif args.cmd == "flash":
+        flash(args.args)
+    elif args.cmd == "native":
+        native(args.swf, args.title, args.dir)
+    elif args.cmd == "swf":
+        run(sys.executable, ROOT / "pipeline" / "swf_ingest.py")
     elif args.cmd == "build":
         build()
     elif args.cmd == "all":

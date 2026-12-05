@@ -66,7 +66,7 @@ def sources(include_driver=False):
     files = sorted((ROOT / "src").rglob("*.c"))
     files += sorted((ROOT / "runtime").glob("*.c"))
     if include_driver:
-        files = [f for f in files if f.name not in ("boot.c", "preentry.c", "guest_pad.c")]
+        files = [f for f in files if f.name not in ("boot.c", "preentry.c", "guest_pad.c", "api.c", "api_special.c")]
     else:
         files = [f for f in files if f.name != "driver.c"]
     return files
@@ -96,6 +96,12 @@ def windres_exe():
         found = shutil.which("i686-w64-mingw32-windres") or shutil.which("windres")
         windres = Path(found) if found else None
     return windres
+
+
+def required_cflags():
+    """Flags the generated code depends on, added whatever build.cflags says: SSE instructions must run on the host's
+    SSE unit (x87 precision control would otherwise change their results)."""
+    return ["-msse2", "-mfpmath=sse", "-mstackrealign"]
 
 
 def mingw_path():
@@ -201,7 +207,7 @@ def main():
     objects = []
     obj_dir = ROOT / "build" / "obj"
     obj_dir.mkdir(parents=True, exist_ok=True)
-    cflags = ["-c", "-fno-strict-aliasing"] + cfg.cflags() + [
+    cflags = ["-c", "-fno-strict-aliasing"] + cfg.cflags() + required_cflags() + (["-DSS_RECOMP_DRIVER"] if args.driver else []) + [
         "-I" + str(ROOT / "runtime"), "-I" + str(ROOT / "src"),
         "-I" + str(ROOT / "recomp" / "data")]
     files = sources(args.driver) + [blob]
@@ -229,7 +235,8 @@ def main():
 
     link = [str(cc), "-o", str(host), "@" + str(rsp), "-static-libgcc", "-mconsole"]
     if args.driver:
-        link += ["-Wl,--stack,0x%x" % int(cfg.BUILD_CFG.get("stack", 0x10000000))]
+        link += ["-Wl,--stack,0x%x" % int(cfg.BUILD_CFG.get("stack", 0x10000000)),
+                 "-Wl,--image-base,0x60000000", "-Wl,--disable-dynamicbase"]
     else:
         link += ["-Wl,--image-base,0x%x" % base,
                  "-Wl,--section-start=.guest=0x%x" % guest,
